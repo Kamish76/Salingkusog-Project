@@ -146,9 +146,10 @@ export async function updateBingoTaskAction(
 }
 
 /**
- * Reset all 9 Bingo challenge slots to the canonical intramurals seed challenges.
+ * Reset all 9 Bingo challenge slots to the canonical intramurals seed challenges
+ * scoped to the specified event (or active event / salingkusog-2026 fallback).
  */
-export async function resetBingoTasksToDefaultsAction(): Promise<{
+export async function resetBingoTasksToDefaultsAction(eventId?: string): Promise<{
   success: boolean;
   error?: string;
 }> {
@@ -161,11 +162,28 @@ export async function resetBingoTasksToDefaultsAction(): Promise<{
   }
 
   try {
+    let targetEventId = eventId?.trim() || null;
+    if (!targetEventId) {
+      const cfg = await sql`
+        SELECT
+          COALESCE(
+            (SELECT active_event_id FROM public.event_config WHERE key = 'active_event' LIMIT 1),
+            (SELECT id FROM public.events WHERE slug = 'salingkusog-2026' LIMIT 1)
+          ) AS event_id
+      `;
+      targetEventId = cfg[0]?.event_id ? String(cfg[0].event_id) : null;
+    }
+
+    if (!targetEventId) {
+      return { success: false, error: "No target event found for bingo reset." };
+    }
+
     await sql.transaction(
       CANONICAL_BINGO_SEED_TASKS.map(
         (seed) => sql`
-          INSERT INTO public.bingo_tasks (slot_index, title, description, category, unlock_day, requires_selfie, is_active)
+          INSERT INTO public.bingo_tasks (event_id, slot_index, title, description, category, unlock_day, requires_selfie, is_active)
           VALUES (
+            ${targetEventId}::uuid,
             ${seed.slotIndex},
             ${seed.title},
             ${seed.description},
@@ -174,7 +192,7 @@ export async function resetBingoTasksToDefaultsAction(): Promise<{
             ${seed.requiresSelfie},
             ${seed.isActive}
           )
-          ON CONFLICT (slot_index) DO UPDATE
+          ON CONFLICT (event_id, slot_index) DO UPDATE
           SET 
             title = EXCLUDED.title,
             description = EXCLUDED.description,
@@ -193,10 +211,10 @@ export async function resetBingoTasksToDefaultsAction(): Promise<{
       actorName: caller.name,
       actorEmail: caller.email,
       actorRole: caller.role,
-      targetId: "bingo_tasks_all",
+      targetId: targetEventId,
       targetType: "bingo_task",
-      description: `Reset all 9 Bingo challenge tasks to default canonical intramurals seed challenges`,
-      metadata: { totalSlotsReset: CANONICAL_BINGO_SEED_TASKS.length },
+      description: `Reset all 9 Bingo challenge tasks to default canonical seed challenges`,
+      metadata: { eventId: targetEventId, totalSlotsReset: CANONICAL_BINGO_SEED_TASKS.length },
     });
 
     revalidatePath("/");
