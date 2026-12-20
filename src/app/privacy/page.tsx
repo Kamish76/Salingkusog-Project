@@ -3,9 +3,9 @@ import Link from "next/link";
 import { LegalHeader, LegalAdvisoryBanner } from "@/components/legal/legal-header";
 
 export const metadata: Metadata = {
-  title: "Privacy Notice | Salingkusog Intramurals 2026",
+  title: "Privacy Notice | Viscan Wall",
   description:
-    "Student-friendly Data Privacy Notice under Philippine Republic Act 10173 (Data Privacy Act of 2012) for Salingkusog Intramurals 2026.",
+    "Student-friendly Data Privacy Notice under Philippine Republic Act 10173 (Data Privacy Act of 2012) for Viscan Wall (photos, anonymous notes, and campus events).",
   robots: {
     index: false,
     follow: false,
@@ -254,7 +254,7 @@ export default function PrivacyNoticePage() {
       <footer className="border-t border-[#e8ded5] bg-[#fff8f5] py-8 px-4 text-center text-xs text-[#8e706c] font-body mt-12">
         <div className="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
           <p className="font-display font-bold text-stone-700">
-            Salingkusog 2026 · Collegiate Memory Board &amp; 3x3 Bingo
+            Viscan Wall · Unofficial VSU Campus Board by Studio 402
           </p>
           <div className="flex items-center gap-3">
             <Link href="/terms" className="hover:text-[#1e1b19] underline">Terms of Use</Link>

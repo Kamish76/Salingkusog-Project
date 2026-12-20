@@ -15,8 +15,12 @@ export interface ModerationPostItem {
   userEmail: string;
   userRole: string;
   userBanned: boolean;
-  imageUrl: string;
+  imageUrl: string | null;
   caption: string | null;
+  postType: "photo" | "note";
+  noteColor: string | null;
+  noteRecipient: string | null;
+  eventName: string | null;
   isAnonymous: boolean;
   displayName: string | null;
   collegeDept: string | null;
@@ -63,6 +67,10 @@ export async function getModerationPostsAction(params: {
         COALESCE(u.banned, false) as user_banned,
         p.image_url,
         p.caption,
+        p.post_type,
+        p.note_color,
+        p.note_recipient,
+        e.name as event_name,
         p.is_anonymous,
         p.display_name,
         p.college_dept,
@@ -73,6 +81,7 @@ export async function getModerationPostsAction(params: {
       FROM public.posts p
       LEFT JOIN neon_auth."user" u ON p.user_id = u.id
       LEFT JOIN public.bingo_tasks t ON p.bingo_task_id = t.id
+      LEFT JOIN public.events e ON p.event_id = e.id
       WHERE 
         (${statusFilter}::text = 'all' OR p.status = ${statusFilter})
         AND (
@@ -80,6 +89,7 @@ export async function getModerationPostsAction(params: {
           OR LOWER(COALESCE(u.name, '')) LIKE ${searchPattern}
           OR LOWER(COALESCE(u.email, '')) LIKE ${searchPattern}
           OR LOWER(COALESCE(p.caption, '')) LIKE ${searchPattern}
+          OR LOWER(COALESCE(p.note_recipient, '')) LIKE ${searchPattern}
         )
       ORDER BY p.created_at DESC
       LIMIT ${limit}
@@ -92,8 +102,12 @@ export async function getModerationPostsAction(params: {
       userEmail: r.user_email as string,
       userRole: r.user_role as string,
       userBanned: Boolean(r.user_banned),
-      imageUrl: r.image_url as string,
+      imageUrl: (r.image_url as string) || null,
       caption: (r.caption as string) || null,
+      postType: r.post_type === "note" ? "note" : "photo",
+      noteColor: (r.note_color as string) || null,
+      noteRecipient: (r.note_recipient as string) || null,
+      eventName: (r.event_name as string) || null,
       isAnonymous: Boolean(r.is_anonymous),
       displayName: (r.display_name as string) || null,
       collegeDept: (r.college_dept as string) || null,

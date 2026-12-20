@@ -7,9 +7,9 @@ import { LegalHeader, LegalAdvisoryBanner } from "@/components/legal/legal-heade
 export const instant = false;
 
 export const metadata: Metadata = {
-  title: "Rally & Raffle Rules | Salingkusog Intramurals 2026",
+  title: "Event & Rally Rules | Viscan Wall",
   description:
-    "Official 3x3 Bingo Photo Rally mechanics, raffle ticket eligibility, and in-person verification rules for Salingkusog Intramurals 2026.",
+    "Event 3x3 Bingo mechanics, raffle ticket eligibility, and verification rules for Viscan Wall seasonal campus events (including archived Salingkusog 2026).",
   robots: {
     index: false,
     follow: false,
@@ -175,7 +175,7 @@ export default async function RallyRulesPage() {
       <footer className="border-t border-[#e8ded5] bg-[#fff8f5] py-8 px-4 text-center text-xs text-[#8e706c] font-body mt-12">
         <div className="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
           <p className="font-display font-bold text-stone-700">
-            Salingkusog 2026 · Collegiate Memory Board &amp; 3x3 Bingo
+            Viscan Wall · Unofficial VSU Campus Board by Studio 402
           </p>
           <div className="flex items-center gap-3">
             <Link href="/privacy" className="hover:text-[#1e1b19] underline">Privacy Notice</Link>

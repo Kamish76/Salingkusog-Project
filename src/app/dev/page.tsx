@@ -70,22 +70,25 @@ export default async function DevPage() {
     }
   }
 
-  // 3. Fetch Event Configuration & Raffle System Status
+  // 3. Fetch Event Configuration, Active Mode & Raffle System Status
   let isRaffleActive = true;
   let eventDay = 1;
+  let activeEventName: string | null = null;
   let configUpdatedAt: string | null = null;
 
   if (isDbConfigured) {
     try {
       const configRows = await sql`
-        SELECT is_raffle_active, current_day, updated_at
-        FROM public.event_config
-        WHERE key = 'active_event'
+        SELECT ec.is_raffle_active, ec.current_day, ec.updated_at, e.name AS active_event_name
+        FROM public.event_config ec
+        LEFT JOIN public.events e ON ec.active_event_id = e.id
+        WHERE ec.key = 'active_event'
         LIMIT 1
       `;
       if (configRows.length > 0) {
-        isRaffleActive = Boolean(configRows[0].is_raffle_active ?? true);
+        isRaffleActive = Boolean(configRows[0].is_raffle_active ?? false);
         eventDay = Number(configRows[0].current_day || 1);
+        activeEventName = configRows[0].active_event_name ? String(configRows[0].active_event_name) : null;
         configUpdatedAt = configRows[0].updated_at
           ? new Date(configRows[0].updated_at).toLocaleTimeString()
           : null;
@@ -110,9 +113,17 @@ export default async function DevPage() {
             Management & Moderation Console
           </h1>
           <p className="text-xs sm:text-sm text-zinc-400">
-            System health, database configuration, and management controls for Salingkusog.
+            System health, event mode switching, moderation, and configuration for Viscan Wall.
           </p>
         </div>
+        {superAdmin && (
+          <Link
+            href="/dev/events"
+            className="self-start sm:self-center px-4 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-mono font-bold transition"
+          >
+            Mode: {activeEventName || "Default Viscan Wall"} →
+          </Link>
+        )}
       </div>
 
       {/* API Health & Subsystem Pulse Strip */}

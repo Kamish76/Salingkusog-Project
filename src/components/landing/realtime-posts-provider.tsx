@@ -5,7 +5,18 @@ import { createRealtimeClient, type SealedLiveQuery } from "@neon/realtime/clien
 import { RealtimeProvider, useLiveQuery } from "@neon/realtime-react";
 import type { PostRecord } from "./memory-board";
 
-const emptySubscribe = () => () => {};
+let realtimeReady = false;
+function subscribeRealtimeMount(onStoreChange: () => void): () => void {
+  if (realtimeReady) return () => {};
+  // Defer past React StrictMode's instant dev mount->unmount check so throwaway WebSockets aren't aborted mid-handshake
+  const timer = setTimeout(() => {
+    realtimeReady = true;
+    onStoreChange();
+  }, 60);
+  return () => clearTimeout(timer);
+}
+const getRealtimeClientSnapshot = () => realtimeReady;
+const getRealtimeServerSnapshot = () => false;
 
 interface RealtimePostsProviderProps {
   children: ReactNode;
@@ -52,9 +63,9 @@ export function RealtimePostsProvider({
   onLivePosts,
 }: RealtimePostsProviderProps) {
   const isMounted = useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false
+    subscribeRealtimeMount,
+    getRealtimeClientSnapshot,
+    getRealtimeServerSnapshot
   );
 
   const [client] = useState(() => {
@@ -68,15 +79,13 @@ export function RealtimePostsProvider({
     }
   });
 
-  if (!client || !sealedQuery || !onLivePosts) {
+  if (!isMounted || !client || !sealedQuery || !onLivePosts) {
     return <>{children}</>;
   }
 
   return (
     <RealtimeProvider client={client}>
-      {isMounted && (
-        <LiveQueryListener sealedQuery={sealedQuery} onLivePosts={onLivePosts} />
-      )}
+      <LiveQueryListener sealedQuery={sealedQuery} onLivePosts={onLivePosts} />
       {children}
     </RealtimeProvider>
   );

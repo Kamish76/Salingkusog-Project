@@ -2,9 +2,17 @@
 
 import { useState, useRef, useEffect, useCallback, type ChangeEvent, type FormEvent, type DragEvent } from "react";
 import { processAndDownscaleImage, isHeicFormat, hasHeicMagicBytes } from "@/lib/image-processing";
+import { lockBodyScroll } from "@/lib/polaroid";
 import { submitStudentPostAction, reportClientUploadErrorAction } from "@/app/actions/posts";
 import { authClient } from "@/lib/auth/client";
 import { isTaskUnlocked } from "@/lib/bingo-engine";
+import {
+  NOTE_COLOR_KEYS,
+  STICKY_NOTE_STYLES,
+  getEventThemeTokens,
+  type EventRecord,
+  type NoteColor,
+} from "@/lib/events";
 
 export interface BingoTaskOption {
   id: string;
@@ -33,6 +41,8 @@ interface UploadMemoryModalProps {
   preselectedTaskId?: string;
   originRect?: OriginRect | null;
   returnToBingo?: boolean;
+  initialMode?: "photo" | "note";
+  activeEvent?: EventRecord | null;
 }
 
 const PREVIEW_ASPECTS: Record<"portrait" | "landscape" | "square", string> = {
@@ -52,13 +62,18 @@ export function UploadMemoryModal({
   preselectedTaskId,
   originRect,
   returnToBingo = false,
+  initialMode = "photo",
+  activeEvent = null,
 }: UploadMemoryModalProps) {
+  const [postMode, setPostMode] = useState<"photo" | "note">(preselectedTaskId ? "photo" : initialMode);
+  const [noteColor, setNoteColor] = useState<NoteColor>("butter");
+  const [noteRecipient, setNoteRecipient] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [caption, setCaption] = useState("");
   const [prevPreselectedTaskId, setPrevPreselectedTaskId] = useState(preselectedTaskId);
   const [selectedTaskId, setSelectedTaskId] = useState<string>(preselectedTaskId || "");
-  const [isAnonymous, setIsAnonymous] = useState(false);
+  const [isAnonymous, setIsAnonymous] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -84,6 +99,8 @@ export function UploadMemoryModal({
     setPrevIsOpen(isOpen);
     if (!isOpen) {
       setIsExpanded(false);
+    } else {
+      setPostMode(preselectedTaskId ? "photo" : initialMode);
     }
   }
 
@@ -113,6 +130,9 @@ export function UploadMemoryModal({
       setIsProcessingImage(false);
       setPreviewOrientation("landscape");
       setCaption("");
+      setNoteRecipient("");
+      setNoteColor("butter");
+      setIsAnonymous(true);
       setErrorMessage(null);
       setErrorDiagnostic(null);
       setSuccessInfo(null);
@@ -122,11 +142,7 @@ export function UploadMemoryModal({
   // Prevent background scrolling while modal is open
   useEffect(() => {
     if (!isOpen) return;
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = originalOverflow;
-    };
+    return lockBodyScroll();
   }, [isOpen]);
 
   // Clean up object URLs on preview change or unmount to prevent DOM memory leaks
@@ -152,7 +168,11 @@ export function UploadMemoryModal({
 
   if (!isOpen) return null;
 
-  const activeTask = bingoTasks.find((t) => t.id === selectedTaskId);
+  const themeTokens = getEventThemeTokens(activeEvent?.theme ?? "vsu");
+  const showBingoSelector = Boolean(
+    postMode === "photo" && !preselectedTaskId && activeEvent?.hasBingo && isEventActive && bingoTasks.length > 0
+  );
+  const activeTask = postMode === "photo" ? bingoTasks.find((t) => t.id === selectedTaskId) : undefined;
   const isTaskLockedForUpload = activeTask
     ? !isTaskUnlocked(activeTask.unlockDay, currentDay) || !isEventActive || activeTask.isActive === false
     : false;
@@ -247,6 +267,38 @@ export function UploadMemoryModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+
+    if (postMode === "note") {
+      if (!caption.trim()) {
+        setErrorMessage("Please write a note before pinning it to the wall.");
+        return;
+      }
+      try {
+        setSubmitting(true);
+        setErrorMessage(null);
+        setErrorDiagnostic(null);
+        const formData = new FormData();
+        formData.append("postType", "note");
+        formData.append("caption", caption.trim());
+        formData.append("noteColor", noteColor);
+        formData.append("noteRecipient", noteRecipient.trim());
+        formData.append("isAnonymous", String(isAnonymous));
+        const res = await submitStudentPostAction(formData);
+        if (!res.success) {
+          setErrorMessage(res.error || "Failed to pin note.");
+          setSubmitting(false);
+          return;
+        }
+        setSuccessInfo("Note pinned to the wall!");
+        setTimeout(() => handleClose(), 900);
+      } catch (err: unknown) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to pin note.");
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     if (!selectedFile) {
       setErrorMessage("Please choose or snap a photo before dropping.");
       return;
@@ -267,6 +319,7 @@ export function UploadMemoryModal({
       setErrorDiagnostic(null);
 
       const formData = new FormData();
+      formData.append("postType", "photo");
       formData.append("file", selectedFile);
       formData.append("caption", caption);
       formData.append("isAnonymous", String(isAnonymous));
@@ -392,16 +445,23 @@ export function UploadMemoryModal({
         className="relative w-full max-w-md bg-white border border-[#e8ded5] rounded-2xl shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden will-change-transform"
       >
         {/* Top Washi Tape Decoration */}
-        <div className="washi-tape-coral w-28 h-5 absolute -top-2 left-1/2 -translate-x-1/2 rounded-xs pointer-events-none z-20 opacity-90 shadow-xs" />
+        <div
+          className={`${
+            postMode === "note" ? STICKY_NOTE_STYLES[noteColor].tapeClass : themeTokens.tapeClass
+          } w-28 h-5 absolute -top-2 left-1/2 -translate-x-1/2 rounded-xs pointer-events-none z-20 opacity-90 shadow-xs`}
+        />
 
         {/* Card Header */}
         <div className="flex items-center justify-between px-4 sm:px-6 pt-5 pb-3 border-b border-[#e8ded5]/80 shrink-0 bg-white">
           <div className="flex items-center gap-2 truncate pr-2">
-            <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-[#f5ece9] text-[#8e4e14] border border-[#e8ded5] shrink-0 font-body">
-              Day {currentDay} • {activeTask ? `Slot #${activeTask.slotIndex + 1}` : "Memory Well"}
-            </span>
             <h2 className="font-display font-bold text-sm sm:text-base text-[#1e1b19] truncate">
-              {activeTask ? activeTask.title : "Drop a Memory"}
+              {activeTask
+                ? `Slot #${activeTask.slotIndex + 1} · ${activeTask.title}`
+                : postMode === "note"
+                ? "Write an Anonymous Note"
+                : activeEvent
+                ? `Pin to ${activeEvent.name}`
+                : "Pin a Photo"}
             </h2>
           </div>
 
@@ -409,7 +469,7 @@ export function UploadMemoryModal({
             onClick={handleClose}
             type="button"
             aria-label="Close upload modal"
-            className="w-8 h-8 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-600 hover:text-stone-900 flex items-center justify-center text-sm font-bold transition focus-visible:ring-2 focus-visible:ring-[#ff5e4d] focus-visible:outline-none cursor-pointer shrink-0 active:scale-95"
+            className="w-8 h-8 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-600 hover:text-stone-900 flex items-center justify-center text-sm font-bold transition focus-visible:ring-2 focus-visible:ring-[var(--board-accent)] focus-visible:outline-none cursor-pointer shrink-0 active:scale-95"
           >
             ✕
           </button>
@@ -420,22 +480,21 @@ export function UploadMemoryModal({
           {!isAuthenticated ? (
             <div className="p-6 rounded-2xl bg-[#fcf9f5] border border-[#e8ded5] text-center flex flex-col items-center gap-3">
               <div className="w-12 h-12 rounded-xl bg-white border border-[#e8ded5] shadow-xs flex items-center justify-center">
-                <svg className="w-6 h-6 text-[#ff5e4d]" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                <svg className="w-6 h-6" style={{ color: themeTokens.accent }} fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
                 </svg>
               </div>
               <h3 className="font-display font-bold text-base text-[#1e1b19]">
-                Sign in to Drop Memories
+                Sign in to Post Anonymously
               </h3>
               <p className="font-body text-xs text-[#5a413d] max-w-xs leading-relaxed">
-                {isRaffleActive
-                  ? "Sign in with your student Google account to upload photos, earn bingo stamps, and enter stage raffle drawings."
-                  : "Sign in with your student Google account to upload photos and earn bingo stamps."}
+                Google Sign-In keeps spam out while your posts default to <strong className="text-[#1e1b19]">Anonymous Viscan</strong> on the public wall.
               </p>
               <button
                 onClick={handleSignIn}
                 type="button"
-                className="mt-2 px-5 py-2.5 rounded-xl bg-[#ff5e4d] hover:bg-[#b4281e] text-white font-display font-bold text-xs shadow-xs transition focus-visible:ring-2 focus-visible:ring-stone-400 focus-visible:outline-none cursor-pointer active:scale-95 flex items-center gap-1.5"
+                style={{ backgroundColor: themeTokens.accent }}
+                className="mt-2 px-5 py-2.5 rounded-xl text-white font-display font-bold text-xs shadow-xs transition hover:opacity-92 cursor-pointer active:scale-95 flex items-center gap-1.5"
               >
                 <span>Sign in with Google</span>
                 <span>→</span>
@@ -443,6 +502,100 @@ export function UploadMemoryModal({
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
+              {/* Photo / Sticky Note Mode Switcher (hidden when uploading to a specific Bingo slot) */}
+              {!preselectedTaskId && (
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#f5ece9] border border-[#e8ded5]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPostMode("photo");
+                      setErrorMessage(null);
+                    }}
+                    className={`py-2 rounded-lg text-xs font-display font-bold transition cursor-pointer ${
+                      postMode === "photo"
+                        ? "bg-white text-[#1e1b19] shadow-2xs"
+                        : "text-[#5a413d] hover:text-[#1e1b19]"
+                    }`}
+                  >
+                    Photo Polaroid
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPostMode("note");
+                      setSelectedTaskId("");
+                      setErrorMessage(null);
+                    }}
+                    className={`py-2 rounded-lg text-xs font-display font-bold transition cursor-pointer ${
+                      postMode === "note"
+                        ? "bg-white text-[#1e1b19] shadow-2xs"
+                        : "text-[#5a413d] hover:text-[#1e1b19]"
+                    }`}
+                  >
+                    Sticky Note
+                  </button>
+                </div>
+              )}
+
+              {postMode === "note" ? (
+                <div className="flex flex-col gap-3">
+                  <div
+                    style={{
+                      backgroundColor: STICKY_NOTE_STYLES[noteColor].bg,
+                      borderColor: STICKY_NOTE_STYLES[noteColor].border,
+                    }}
+                    className="rounded-xl border p-4 flex flex-col gap-2.5 transition-colors"
+                  >
+                    <input
+                      type="text"
+                      value={noteRecipient}
+                      onChange={(e) => setNoteRecipient(e.target.value)}
+                      maxLength={60}
+                      placeholder="To: someone on campus (optional)"
+                      aria-label="Recipient (optional)"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white/65 border border-black/10 text-[#1e1b19] placeholder:text-[#6e5f58] text-xs font-display font-semibold focus:outline-none focus:bg-white focus:border-[var(--board-accent)]"
+                    />
+                    <textarea
+                      value={caption}
+                      onChange={(e) => setCaption(e.target.value)}
+                      maxLength={400}
+                      rows={5}
+                      placeholder="Write a campus thought, thank-you, or unsent message..."
+                      aria-label="Note message"
+                      className="w-full bg-transparent text-[#1e1b19] placeholder:text-[#6e5f58] text-sm font-body leading-relaxed resize-none focus:outline-none"
+                    />
+                    <div className="flex items-center justify-between pt-2 border-t border-black/8 text-[11px] font-body text-[#5e514d]">
+                      <span>{isAnonymous ? "Anonymous Viscan" : "Your Google name"}</span>
+                      <span className="tabular-nums">{caption.length}/400</span>
+                    </div>
+                  </div>
+
+                  {/* Warm Scrapbook Pastel Swatches */}
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <span className="text-xs font-display font-semibold text-[#5a413d]">Paper color</span>
+                    <div className="flex items-center gap-2">
+                      {NOTE_COLOR_KEYS.map((colorKey) => {
+                        const s = STICKY_NOTE_STYLES[colorKey];
+                        const active = noteColor === colorKey;
+                        return (
+                          <button
+                            key={colorKey}
+                            type="button"
+                            onClick={() => setNoteColor(colorKey)}
+                            aria-label={s.label}
+                            title={s.label}
+                            style={{ backgroundColor: s.swatch, borderColor: active ? "#1e1b19" : s.border }}
+                            className={`w-7 h-7 rounded-full border-2 transition cursor-pointer ${
+                              active ? "scale-110" : "hover:scale-105"
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
               {/* Active Challenge Target Highlight */}
               {activeTask && (
                 <div className="p-3 rounded-xl bg-[#fff8f5] border border-[#f4a261]/40 flex items-start gap-2.5">
@@ -570,15 +723,15 @@ export function UploadMemoryModal({
                 </span>
               </div>
 
-              {/* Bingo Task Selector (when not preselected) */}
-              {!preselectedTaskId && (
+              {/* Bingo Task Selector (only when active event enables Bingo) */}
+              {showBingoSelector && (
                 <div>
                   <select
                     value={selectedTaskId}
                     onChange={(e) => setSelectedTaskId(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#fcf9f5] border border-[#e8ded5] text-[#1e1b19] text-xs sm:text-sm font-body focus:outline-none focus:border-[#ff5e4d] focus:bg-white focus:ring-2 focus:ring-[#ff5e4d]/20 transition shadow-2xs"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#fcf9f5] border border-[#e8ded5] text-[#1e1b19] text-xs sm:text-sm font-body focus:outline-none focus:border-[var(--board-accent)] focus:bg-white focus:ring-2 focus:ring-[var(--board-accent)]/20 transition shadow-2xs"
                   >
-                    <option value="">General Memory (No bingo slot)</option>
+                    <option value="">General Photo (No bingo slot)</option>
                     {bingoTasks.map((t) => {
                       const isUnlocked = isTaskUnlocked(t.unlockDay, currentDay);
                       const isTaskActive = t.isActive !== false;
@@ -601,7 +754,6 @@ export function UploadMemoryModal({
               {/* Locked Task Notice */}
               {isTaskLockedForUpload && activeTask && (
                 <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200/90 text-amber-900 text-xs font-body flex items-center gap-2">
-                  <span className="text-sm shrink-0">🔒</span>
                   <span>
                     {!isEventActive || activeTask.isActive === false
                       ? "Bingo challenge submissions are currently paused."
@@ -609,17 +761,20 @@ export function UploadMemoryModal({
                   </span>
                 </div>
               )}
+              </>
+              )}
 
-              {/* Anonymous Toggle */}
+              {/* Anonymous Toggle (defaults ON) */}
               <label className="flex items-center gap-2 cursor-pointer select-none px-1 py-0.5">
                 <input
                   type="checkbox"
                   checked={isAnonymous}
                   onChange={(e) => setIsAnonymous(e.target.checked)}
-                  className="rounded border-[#e8ded5] text-[#ff5e4d] focus:ring-[#ff5e4d] h-4 w-4 cursor-pointer accent-[#ff5e4d]"
+                  style={{ accentColor: themeTokens.accent }}
+                  className="rounded border-[#e8ded5] h-4 w-4 cursor-pointer"
                 />
                 <span className="font-body text-xs text-[#5a413d]">
-                  Post anonymously (hides your name on the public board)
+                  Post anonymously as <strong className="text-[#1e1b19]">Anonymous Viscan</strong>
                 </span>
               </label>
 
@@ -658,10 +813,26 @@ export function UploadMemoryModal({
             <button
               onClick={handleSubmit}
               type="button"
-              disabled={submitting || isProcessingImage || !selectedFile || isTaskLockedForUpload}
-              className="flex-1 py-2.5 sm:py-3 px-4 min-h-[44px] rounded-xl bg-[#ff5e4d] hover:bg-[#b4281e] disabled:opacity-40 disabled:hover:bg-[#ff5e4d] text-white font-display font-bold text-xs sm:text-sm shadow-xs transition focus-visible:ring-2 focus-visible:ring-[#ff5e4d] focus-visible:outline-none cursor-pointer flex items-center justify-center gap-1.5 active:scale-95"
+              disabled={
+                submitting ||
+                (postMode === "note"
+                  ? !caption.trim()
+                  : isProcessingImage || !selectedFile || isTaskLockedForUpload)
+              }
+              style={{ backgroundColor: themeTokens.accent }}
+              className="flex-1 py-2.5 sm:py-3 px-4 min-h-[44px] rounded-xl disabled:opacity-40 text-white font-display font-bold text-xs sm:text-sm hover:opacity-92 transition focus-visible:ring-2 focus-visible:ring-[var(--board-accent)] focus-visible:outline-none cursor-pointer flex items-center justify-center gap-1.5 active:scale-95"
             >
-              <span>{submitting ? "Dropping..." : isProcessingImage ? "Optimizing Photo..." : "Drop Into Well"}</span>
+              <span>
+                {submitting
+                  ? postMode === "note"
+                    ? "Pinning..."
+                    : "Uploading..."
+                  : postMode === "note"
+                  ? "Pin Note to Wall"
+                  : isProcessingImage
+                  ? "Optimizing Photo..."
+                  : "Pin Photo to Wall"}
+              </span>
             </button>
 
             <button

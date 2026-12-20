@@ -19,7 +19,7 @@ export default async function DevLayout({
   }
 
   return (
-    <div className="min-h-[100dvh] bg-zinc-950 text-zinc-100 flex flex-col font-sans overflow-x-hidden">
+    <div className="min-h-[100dvh] bg-zinc-950 text-zinc-100 flex flex-col font-sans overflow-x-clip">
       {/* Dev Navigation Bar */}
       <header className="border-b border-zinc-800 bg-zinc-900/90 backdrop-blur sticky top-0 z-20">
         <div className="max-w-6xl mx-auto px-3.5 sm:px-6 min-h-[4rem] py-2 sm:py-0 flex flex-wrap items-center justify-between gap-2 sm:gap-4">
@@ -28,7 +28,7 @@ export default async function DevLayout({
               href="/dev"
               className="font-bold text-base sm:text-lg tracking-tight text-white flex items-center gap-2"
             >
-              <span>Salingkusog</span>
+              <span>Viscan Wall</span>
               <span className="text-[10px] sm:text-xs px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-mono">
                 MANAGEMENT
               </span>
@@ -61,8 +61,8 @@ export default async function DevLayout({
               href="/"
               className="px-2.5 py-1.5 sm:px-3 sm:py-1.5 min-h-[38px] sm:min-h-[36px] flex items-center justify-center rounded-full sm:rounded border border-zinc-700 bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white transition text-xs shrink-0 active:scale-95"
             >
-              <span className="hidden sm:inline">â† Back to User Side</span>
-              <span className="sm:hidden">â† Home</span>
+              <span className="hidden sm:inline">← Back to Wall</span>
+              <span className="sm:hidden">← Wall</span>
             </Link>
           </div>
         </div>

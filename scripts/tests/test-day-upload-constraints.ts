@@ -80,36 +80,48 @@ export async function runDayUploadConstraintsTest() {
       const { neon } = await import("@neondatabase/serverless");
       const sql = neon(process.env.DATABASE_URL);
 
-      console.log("  ▶ Synchronizing canonical tasks to live database...");
-      for (const seed of CANONICAL_BINGO_SEED_TASKS) {
-        await sql`
-          INSERT INTO public.bingo_tasks (slot_index, title, description, category, unlock_day, requires_selfie, is_active)
-          VALUES (
-            ${seed.slotIndex},
-            ${seed.title},
-            ${seed.description},
-            ${seed.category},
-            ${seed.unlockDay},
-            ${seed.requiresSelfie},
-            ${seed.isActive}
-          )
-          ON CONFLICT (slot_index) DO UPDATE
-          SET 
-            title = EXCLUDED.title,
-            description = EXCLUDED.description,
-            category = EXCLUDED.category,
-            unlock_day = EXCLUDED.unlock_day,
-            requires_selfie = EXCLUDED.requires_selfie,
-            is_active = EXCLUDED.is_active
-        `;
+      console.log("  ▶ Synchronizing canonical tasks to live database (salingkusog-2026)...");
+      const skRows = await sql`SELECT id FROM public.events WHERE slug = 'salingkusog-2026' LIMIT 1`;
+      const skEventId = skRows[0]?.id ? String(skRows[0].id) : null;
+      if (skEventId) {
+        for (const seed of CANONICAL_BINGO_SEED_TASKS) {
+          await sql`
+            INSERT INTO public.bingo_tasks (event_id, slot_index, title, description, category, unlock_day, requires_selfie, is_active)
+            VALUES (
+              ${skEventId}::uuid,
+              ${seed.slotIndex},
+              ${seed.title},
+              ${seed.description},
+              ${seed.category},
+              ${seed.unlockDay},
+              ${seed.requiresSelfie},
+              ${seed.isActive}
+            )
+            ON CONFLICT (event_id, slot_index) DO UPDATE
+            SET 
+              title = EXCLUDED.title,
+              description = EXCLUDED.description,
+              category = EXCLUDED.category,
+              unlock_day = EXCLUDED.unlock_day,
+              requires_selfie = EXCLUDED.requires_selfie,
+              is_active = EXCLUDED.is_active
+          `;
+        }
       }
 
       // Verify records in DB
-      const dbTasks = await sql`
-        SELECT slot_index, title, unlock_day, is_active
-        FROM public.bingo_tasks
-        ORDER BY slot_index ASC
-      `;
+      const dbTasks = skEventId
+        ? await sql`
+            SELECT slot_index, title, unlock_day, is_active
+            FROM public.bingo_tasks
+            WHERE event_id = ${skEventId}::uuid
+            ORDER BY slot_index ASC
+          `
+        : await sql`
+            SELECT slot_index, title, unlock_day, is_active
+            FROM public.bingo_tasks
+            ORDER BY slot_index ASC
+          `;
       assert.strictEqual(dbTasks.length, 9, "Database must hold exactly 9 bingo tasks");
 
       for (const expected of expectedTasks) {

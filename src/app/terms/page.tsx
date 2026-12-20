@@ -3,9 +3,9 @@ import Link from "next/link";
 import { LegalHeader, LegalAdvisoryBanner } from "@/components/legal/legal-header";
 
 export const metadata: Metadata = {
-  title: "Terms of Use & Community Guidelines | Salingkusog Intramurals 2026",
+  title: "Terms of Use & Community Guidelines | Viscan Wall",
   description:
-    "Terms of Use, Community Guidelines, and Photo Licensing for Salingkusog Intramurals 2026.",
+    "Terms of Use, Community Guidelines, and Content Policy for Viscan Wall (campus photos, anonymous notes, and seasonal VSU events).",
   robots: {
     index: false,
     follow: false,
@@ -131,7 +131,7 @@ export default function TermsOfUsePage() {
       <footer className="border-t border-[#e8ded5] bg-[#fff8f5] py-8 px-4 text-center text-xs text-[#8e706c] font-body mt-12">
         <div className="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
           <p className="font-display font-bold text-stone-700">
-            Salingkusog 2026 · Collegiate Memory Board &amp; 3x3 Bingo
+            Viscan Wall · Unofficial VSU Campus Board by Studio 402
           </p>
           <div className="flex items-center gap-3">
             <Link href="/privacy" className="hover:text-[#1e1b19] underline">Privacy Notice</Link>
