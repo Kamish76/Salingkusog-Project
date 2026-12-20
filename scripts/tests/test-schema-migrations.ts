@@ -20,7 +20,7 @@ export async function runSchemaMigrationsTest() {
   assert.ok(fs.existsSync(migrationsDir), "Migrations directory must exist");
 
   const files = fs.readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort();
-  assert.ok(files.length >= 8, `Expected at least 8 migration files, found ${files.length}`);
+  assert.ok(files.length >= 9, `Expected at least 9 migration files, found ${files.length}`);
 
   let combinedSql = "";
   for (const file of files) {
@@ -41,6 +41,7 @@ export async function runSchemaMigrationsTest() {
     "public.raffle_rules",
     "public.user_consents",
     "public.photo_reports",
+    "public.events",
   ];
 
   for (const table of requiredTables) {
@@ -88,7 +89,23 @@ export async function runSchemaMigrationsTest() {
     combinedSql.includes("idx_posts_status_created"),
     "Must define composite index idx_posts_status_created on public.posts"
   );
-  console.log("  ✔ Enum-style domain check constraints and composite indices verified");
+  assert.ok(
+    combinedSql.includes("'salingkusog-2026'"),
+    "Migration 0009 must seed archived salingkusog-2026 event"
+  );
+  assert.ok(
+    combinedSql.includes("post_type") && combinedSql.includes("note_color") && combinedSql.includes("note_recipient"),
+    "Migration 0009 must define sticky note columns on public.posts"
+  );
+  assert.ok(
+    combinedSql.includes("chk_posts_content_required"),
+    "Migration 0009 must enforce chk_posts_content_required constraint"
+  );
+  assert.ok(
+    combinedSql.includes("salingkusog_backfilled"),
+    "Migration 0009 must guard one-time backfill with salingkusog_backfilled sentinel"
+  );
+  console.log("  ✔ Enum-style domain check constraints, multi-event columns, backfill guard & indices verified");
 
   // 5. Live DB smoke test when credentials provided
   if (process.env.DATABASE_URL) {
