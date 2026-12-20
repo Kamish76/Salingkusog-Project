@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import Image from "next/image";
+import { STICKY_NOTE_STYLES, isValidNoteColor } from "@/lib/events";
 import type { ModerationPostItem } from "@/app/actions/moderation";
 import {
   hidePostAction,
@@ -287,19 +288,38 @@ export function ModerationClient({
                     : "border-zinc-800 hover:border-zinc-700"
                 }`}
               >
-                {/* Photo Image Container */}
+                {/* Media Preview: Photo or Pastel Sticky Note */}
                 <div className="relative w-full aspect-[4/3] bg-zinc-950 overflow-hidden">
-                  <Image
-                    src={post.imageUrl}
-                    alt={post.caption || "Student upload"}
-                    fill
-                    sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-                    className="object-cover"
-                    unoptimized
-                  />
+                  {post.postType === "note" ? (
+                    <div
+                      style={{
+                        backgroundColor:
+                          STICKY_NOTE_STYLES[isValidNoteColor(post.noteColor) ? post.noteColor : "butter"].bg,
+                      }}
+                      className="w-full h-full p-4 pt-10 text-[#1e1b19] flex flex-col justify-center gap-2 overflow-y-auto"
+                    >
+                      {post.noteRecipient && (
+                        <span className="self-start px-2 py-0.5 rounded bg-black/10 text-[#4b3532] text-[11px] font-bold">
+                          To: {post.noteRecipient}
+                        </span>
+                      )}
+                      <p className="text-xs leading-relaxed whitespace-pre-wrap break-words">
+                        {post.caption}
+                      </p>
+                    </div>
+                  ) : (
+                    <Image
+                      src={post.imageUrl || ""}
+                      alt={post.caption || "Student upload"}
+                      fill
+                      sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                      className="object-cover"
+                      unoptimized
+                    />
+                  )}
 
                   {/* Status Overlay Badge */}
-                  <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                  <div className="absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5">
                     <span
                       className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wide border shadow-sm ${
                         post.status === "flagged"
@@ -312,9 +332,13 @@ export function ModerationClient({
                       {post.status}
                     </span>
 
+                    <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-zinc-900/90 text-zinc-200 border border-zinc-700 truncate max-w-[140px]">
+                      {post.eventName || "Campus Board"}
+                    </span>
+
                     {post.bingoTaskTitle && (
                       <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-zinc-900/90 text-amber-300 border border-zinc-700 truncate max-w-[160px]">
-                        🎯 {post.bingoTaskTitle}
+                        {post.bingoTaskTitle}
                       </span>
                     )}
                   </div>

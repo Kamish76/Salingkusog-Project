@@ -9,11 +9,15 @@ export const instant = false;
 export default async function DevBingoManagerPage() {
   const user = await getCurrentUser();
 
-  // 1. Fetch live Bingo Challenge tasks from database
+  // 1. Fetch live Bingo Challenge tasks scoped to active event (or archived Salingkusog 2026)
   const taskRows = await sql`
-    SELECT id, slot_index, title, description, category, unlock_day, requires_selfie, is_active
-    FROM public.bingo_tasks
-    ORDER BY slot_index ASC
+    SELECT bt.id, bt.slot_index, bt.title, bt.description, bt.category, bt.unlock_day, bt.requires_selfie, bt.is_active
+    FROM public.bingo_tasks bt
+    WHERE bt.event_id = COALESCE(
+      (SELECT active_event_id FROM public.event_config WHERE key = 'active_event' LIMIT 1),
+      (SELECT id FROM public.events WHERE slug = 'salingkusog-2026' LIMIT 1)
+    )
+    ORDER BY bt.slot_index ASC
   `;
 
   const tasks: BingoTaskRecord[] = taskRows.map((r) => ({
