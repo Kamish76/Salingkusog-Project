@@ -11,6 +11,12 @@ import { deleteStudentPostAction } from "@/app/actions/posts";
 import { updatePromotionalConsentAction, wipeoutUserAccountAction } from "@/app/actions/consent";
 import { authClient } from "@/lib/auth/client";
 import { isTaskUnlocked } from "@/lib/bingo-engine";
+import {
+  STICKY_NOTE_STYLES,
+  getEventThemeTokens,
+  isValidPostContent,
+  type EventRecord,
+} from "@/lib/events";
 
 interface PersonalGalleryViewProps {
   posts: PostRecord[];
@@ -25,6 +31,7 @@ interface PersonalGalleryViewProps {
   tasks: BingoTaskItem[];
   userProgress: UserProgressItem[];
   agreedPromotionalUse?: boolean;
+  activeEvent?: EventRecord | null;
 }
 
 export function PersonalGalleryView({
@@ -36,6 +43,7 @@ export function PersonalGalleryView({
   tasks,
   userProgress,
   agreedPromotionalUse = false,
+  activeEvent = null,
 }: PersonalGalleryViewProps) {
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [preselectedTaskId, setPreselectedTaskId] = useState<string | undefined>(undefined);
@@ -62,19 +70,19 @@ export function PersonalGalleryView({
   // Track failed / missing images to exclude them from the album
   const [failedPostIds, setFailedPostIds] = useState<Set<string>>(new Set());
 
-  // Only display posts that have a valid non-empty photo, have not failed to load, and haven't been deleted
+  // Only display posts with valid content (photo or non-empty note), not failed/deleted
   const validPosts = useMemo(
     () =>
       posts.filter(
         (p) =>
-          Boolean(p.imageUrl && p.imageUrl.trim()) &&
+          isValidPostContent(p) &&
           !failedPostIds.has(p.id) &&
           !locallyDeletedIds.has(p.id)
       ),
     [posts, failedPostIds, locallyDeletedIds]
   );
 
-  // Dynamic aspect ratio calculation matching memory board
+  // Dynamic aspect ratio calculation matching memory board (photos only)
   const [imageOrientations, setImageOrientations] = useState<
     Record<string, "portrait" | "landscape" | "square">
   >({});
@@ -82,7 +90,7 @@ export function PersonalGalleryView({
 
   useEffect(() => {
     validPosts.forEach((p) => {
-      if (p.imageUrl && !probedImageIds.current.has(p.id)) {
+      if (p.postType === "photo" && p.imageUrl && !probedImageIds.current.has(p.id)) {
         probedImageIds.current.add(p.id);
         const img = new Image();
         const updateOrientation = () => {
@@ -133,6 +141,10 @@ export function PersonalGalleryView({
   // Map progress by slot index
   const progressBySlot = new Map(userProgress.map((p) => [p.slotIndex, p]));
   const completedCount = progressBySlot.size;
+  const snapsCount = validPosts.filter((p) => p.postType !== "note").length;
+  const notesCount = validPosts.filter((p) => p.postType === "note").length;
+  const hasActiveBingo = Boolean(activeEvent?.hasBingo && isEventActive);
+  const themeTokens = getEventThemeTokens(activeEvent?.theme ?? "vsu");
 
 
   /**
@@ -222,63 +234,87 @@ export function PersonalGalleryView({
         className="relative bg-white border border-[#e8ded5] rounded-2xl p-4 sm:p-8 overflow-hidden shadow-xs"
       >
         {/* Decorative corner washi tape */}
-        <div className="washi-tape-coral w-24 h-4.5 absolute -top-1 right-8 rounded-xs opacity-80 pointer-events-none"></div>
+        <div className={`${themeTokens.tapeClass} w-24 h-4.5 absolute -top-1 right-8 rounded-xs opacity-80 pointer-events-none`}></div>
 
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 sm:gap-6">
-          <div className="flex items-start gap-3.5 sm:gap-4">
-            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#f5ece9] border border-[#e8ded5] flex items-center justify-center text-xl sm:text-2xl font-display font-extrabold text-[#ff5e4d] shrink-0 shadow-inner">
+          <div className="flex items-center gap-3.5 sm:gap-4">
+            <div
+              style={{
+                backgroundColor: themeTokens.accentSoft,
+                borderColor: themeTokens.accentBorder,
+                color: themeTokens.accentDark,
+              }}
+              className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl border flex items-center justify-center text-xl sm:text-2xl font-display font-extrabold shrink-0"
+            >
               {user.name ? user.name.charAt(0).toUpperCase() : "S"}
             </div>
             <div>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#fbf2ee] text-[#b4281e] text-[10px] sm:text-[11px] font-display font-bold uppercase tracking-wider mb-1">
-                Student Keepsake Album
-              </div>
               <h1 className="text-xl sm:text-3xl font-display font-extrabold text-[#1e1b19] tracking-tight">
-                {user.name}&apos;s Memories
+                {user.name}&apos;s Wall
               </h1>
               <p className="font-body text-xs sm:text-sm text-[#5a413d] mt-0.5 truncate max-w-[240px] sm:max-w-none">
-                {user.email} • Salingkusog 2026
+                {user.email} · Viscan Wall
               </p>
             </div>
           </div>
 
-          {/* Quick Metrics & Upload CTA */}
-          <div className="flex items-center justify-between sm:justify-start gap-3 sm:gap-4 flex-wrap">
-            <div className="flex items-center gap-3 sm:gap-4 bg-[#fcf9f5] border border-[#e8ded5] rounded-xl px-3.5 py-2 sm:px-4 sm:py-2.5">
+          {/* Quick Metrics (Snaps + Notes) & Separate Ongoing Bingo Pill + CTA */}
+          <div className="flex items-center justify-between sm:justify-start gap-2.5 sm:gap-3 flex-wrap">
+            <div className="flex items-center gap-3 sm:gap-4 bg-[#fcf9f5] border border-[#e8ded5] rounded-xl px-3.5 py-2 sm:px-4 sm:py-2.5 tabular-nums">
               <div className="text-center">
                 <span className="block font-display font-black text-base sm:text-lg text-[#1e1b19] leading-none">
-                  {validPosts.length}
+                  {snapsCount}
                 </span>
-                <span className="text-[9px] sm:text-[10px] font-display font-bold uppercase tracking-wider text-[#8e706c]">
-                  Snaps
+                <span className="text-[9px] sm:text-[10px] font-display font-bold uppercase tracking-wider text-[#6e5652] mt-0.5 block">
+                  {snapsCount === 1 ? "Snap" : "Snaps"}
                 </span>
               </div>
               <div className="w-px h-6 bg-[#e8ded5]"></div>
               <div className="text-center">
-                <span className="block font-display font-black text-base sm:text-lg text-[#ff5e4d] leading-none">
-                  {completedCount} / 9
+                <span className="block font-display font-black text-base sm:text-lg text-[#1e1b19] leading-none">
+                  {notesCount}
                 </span>
-                <span className="text-[9px] sm:text-[10px] font-display font-bold uppercase tracking-wider text-[#8e706c]">
-                  Bingo
+                <span className="text-[9px] sm:text-[10px] font-display font-bold uppercase tracking-wider text-[#6e5652] mt-0.5 block">
+                  {notesCount === 1 ? "Note" : "Notes"}
                 </span>
               </div>
             </div>
 
+            {hasActiveBingo && (
+              <div
+                style={{
+                  backgroundColor: themeTokens.badgeBg,
+                  borderColor: themeTokens.badgeBorder,
+                  color: themeTokens.badgeText,
+                }}
+                className="flex flex-col items-center justify-center rounded-xl border px-3.5 py-2 sm:px-4 sm:py-2.5 tabular-nums"
+              >
+                <span className="block font-display font-black text-base sm:text-lg leading-none">
+                  {completedCount} / 9
+                </span>
+                <span className="text-[9px] sm:text-[10px] font-display font-bold uppercase tracking-wider opacity-85 mt-0.5 block">
+                  Bingo
+                </span>
+              </div>
+            )}
+
             <button
               onClick={(e) => handleOpenUpload(undefined, e)}
               type="button"
-              className="inline-flex items-center gap-2 px-3.5 py-2 sm:px-4 sm:py-2.5 min-h-[40px] rounded-xl bg-[#ff5e4d] hover:bg-[#b4281e] text-white font-display text-xs font-bold transition focus-visible:ring-2 focus-visible:ring-[#1e1b19] focus-visible:outline-none active:scale-95 cursor-pointer shadow-xs ml-auto"
+              style={{ backgroundColor: themeTokens.accent }}
+              className="inline-flex items-center gap-2 px-3.5 py-2 sm:px-4 sm:py-2.5 min-h-[42px] rounded-xl hover:opacity-92 text-white font-display text-xs font-bold transition focus-visible:ring-2 focus-visible:ring-[var(--board-accent)] focus-visible:outline-none active:scale-95 cursor-pointer ml-auto"
             >
               <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
               </svg>
-              <span>Drop a Memory</span>
+              <span>New Post</span>
             </button>
           </div>
         </div>
       </section>
 
-      {/* 2. INTERACTIVE 3x3 BINGO CARD WITH HIGH-RES PNG EXPORT */}
+      {/* 2. INTERACTIVE 3x3 BINGO CARD (Active Event or Archived Salingkusog Keepsake) */}
+      {(Boolean(activeEvent?.hasBingo && isEventActive) || completedCount > 0) && (
       <section
         aria-label="My 3x3 Bingo Card"
         className="relative bg-white border border-[#e8ded5] rounded-2xl p-4 sm:p-8 overflow-hidden shadow-xs"
@@ -291,14 +327,14 @@ export function PersonalGalleryView({
           <div>
             <div className="flex items-center gap-2">
               <span className="text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
-                Event Concluded • Bingo Open
+                {activeEvent?.hasBingo && isEventActive ? `${activeEvent.name} · Active` : "Salingkusog 2026 · Keepsake Archive"}
               </span>
               <span className="text-xs text-[#8e706c] font-body">
                 {completedCount} of 9 stamped
               </span>
             </div>
             <h2 className="text-lg sm:text-2xl font-display font-extrabold text-[#1e1b19] tracking-tight mt-1">
-              My 3×3 Bingo Card
+              {activeEvent?.hasBingo && isEventActive ? `My ${activeEvent.name} 3×3 Card` : "Salingkusog 2026 3×3 Keepsake"}
             </h2>
           </div>
 
@@ -444,16 +480,17 @@ export function PersonalGalleryView({
           })}
         </div>
       </section>
+      )}
 
-      {/* 3. POLAROID MASONRY GRID OR EMPTY ALBUM */}
-      <section aria-label="Individual keepsakes">
+      {/* 3. POLAROID & STICKY NOTE GALLERY */}
+      <section aria-label="My posts">
         <div className="flex items-center justify-between mb-4">
           <div>
             <h2 className="text-xl font-display font-extrabold text-[#1e1b19] tracking-tight">
-              Individual Keepsake Snaps
+              My Photos &amp; Anonymous Notes
             </h2>
-            <p className="font-body text-xs text-[#8e706c]">
-              {validPosts.length} {validPosts.length === 1 ? "polaroid pinned" : "polaroids pinned"}
+            <p className="font-body text-xs text-[#6e5652]">
+              {validPosts.length} {validPosts.length === 1 ? "post" : "posts"} — only you can see your anonymous notes here
             </p>
           </div>
         </div>
@@ -485,14 +522,17 @@ export function PersonalGalleryView({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-7 items-start">
             {validPosts.map((post, index) => {
               const rotation = ROTATIONS[index % ROTATIONS.length];
-              const tapeClass = TAPES[index % TAPES.length];
+              const isNote = post.postType === "note";
+              const noteStyle = isNote ? STICKY_NOTE_STYLES[post.noteColor || "butter"] : null;
+              const tapeClass = noteStyle ? noteStyle.tapeClass : TAPES[index % TAPES.length];
               const orientation = imageOrientations[post.id] || "landscape";
               const photoAspect = PHOTO_ASPECTS[orientation];
 
               return (
                 <article
                   key={post.id}
-                  className={`scrapbook-card relative bg-white border border-[#e8ded5] rounded-xl p-3.5 pb-5 sm:p-4 sm:pb-6 flex flex-col justify-between col-span-1 ${rotation}`}
+                  style={noteStyle ? { backgroundColor: noteStyle.bg, borderColor: noteStyle.border } : undefined}
+                  className={`scrapbook-card relative ${noteStyle ? "" : "bg-white border-[#e8ded5]"} border rounded-xl p-3.5 pb-5 sm:p-4 sm:pb-6 flex flex-col justify-between col-span-1 ${rotation}`}
                 >
                   {/* Washi Tape Strip */}
                   <div
@@ -500,60 +540,90 @@ export function PersonalGalleryView({
                   ></div>
 
                   <div>
-                    {/* Photo Frame */}
-                    <div className={`${photoAspect} bg-stone-100 rounded-lg overflow-hidden mb-3 relative transition-[aspect-ratio] duration-300`}>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={post.imageUrl}
-                        alt={post.caption || "Student memory"}
-                        loading="lazy"
-                        onError={() => {
-                          setFailedPostIds((prev) => {
-                            if (prev.has(post.id)) return prev;
-                            const next = new Set(prev);
-                            next.add(post.id);
-                            return next;
-                          });
-                        }}
-                        onLoad={(e) => {
-                          const target = e.currentTarget;
-                          if (target.naturalWidth && target.naturalHeight) {
-                            const aspect = target.naturalWidth / target.naturalHeight;
-                            const detected: "portrait" | "landscape" | "square" =
-                              aspect > 1.15 ? "landscape" : aspect < 0.88 ? "portrait" : "square";
-                            setImageOrientations((prev) => {
-                              if (prev[post.id] === detected) return prev;
-                              return { ...prev, [post.id]: detected };
-                            });
-                          }
-                        }}
-                        className="w-full h-full object-cover select-none"
-                      />
-
-                      {post.taskTitle && (
-                        <span className="absolute bottom-2 left-2 px-2.5 py-1 rounded bg-[#1e1b19]/85 text-white text-[11px] font-display font-medium backdrop-blur-xs">
-                          Slot #{post.slotIndex !== null ? post.slotIndex + 1 : ""} • {post.taskTitle}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Header / Timestamp */}
-                    <div className="flex items-center justify-between mb-1.5">
-                      <div className="flex flex-col">
-                        <span className="font-display font-bold text-sm text-[#1e1b19] leading-tight">
-                          {post.collegeDept ? post.collegeDept : "Salingkusog Memory"}
-                        </span>
-                        <span className="font-body text-[11px] text-[#8e706c]">
-                          {formatTimeAgo(post.createdAt)}
-                        </span>
+                    {isNote && noteStyle ? (
+                      <div className="py-2 flex flex-col gap-2.5 min-h-[140px]">
+                        {post.noteRecipient && (
+                          <span
+                            style={{ backgroundColor: noteStyle.recipientBg, color: noteStyle.recipientText }}
+                            className="self-start px-2.5 py-0.5 rounded-md font-display font-bold text-xs"
+                          >
+                            To: {post.noteRecipient}
+                          </span>
+                        )}
+                        <p className="font-body text-sm text-[#1e1b19] leading-relaxed whitespace-pre-wrap break-words">
+                          {post.caption}
+                        </p>
+                        <div className="flex items-center justify-between pt-2 border-t border-black/8 text-[11px] text-[#5e514d]">
+                          <span className="font-display font-semibold">{post.displayName}</span>
+                          <span>{formatTimeAgo(post.createdAt)}</span>
+                        </div>
+                        {post.eventBadgeLabel && (
+                          <span className="self-start px-2 py-0.5 rounded bg-white/75 text-[#3f3532] text-[10px] font-display font-semibold border border-black/8">
+                            {post.eventBadgeLabel}
+                          </span>
+                        )}
                       </div>
-                    </div>
+                    ) : (
+                      <>
+                        {/* Photo Frame */}
+                        <div className={`${photoAspect} bg-stone-100 rounded-lg overflow-hidden mb-3 relative transition-[aspect-ratio] duration-300`}>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={post.imageUrl || ""}
+                            alt={post.caption || "Student memory"}
+                            loading="lazy"
+                            onError={() => {
+                              setFailedPostIds((prev) => {
+                                if (prev.has(post.id)) return prev;
+                                const next = new Set(prev);
+                                next.add(post.id);
+                                return next;
+                              });
+                            }}
+                            onLoad={(e) => {
+                              const target = e.currentTarget;
+                              if (target.naturalWidth && target.naturalHeight) {
+                                const aspect = target.naturalWidth / target.naturalHeight;
+                                const detected: "portrait" | "landscape" | "square" =
+                                  aspect > 1.15 ? "landscape" : aspect < 0.88 ? "portrait" : "square";
+                                setImageOrientations((prev) => {
+                                  if (prev[post.id] === detected) return prev;
+                                  return { ...prev, [post.id]: detected };
+                                });
+                              }
+                            }}
+                            className="w-full h-full object-cover select-none"
+                          />
 
-                    {/* Caption */}
-                    {post.caption && (
-                      <p className="font-body text-xs sm:text-[13px] text-[#5a413d] leading-relaxed">
-                        {post.caption}
-                      </p>
+                          {post.taskTitle && (
+                            <span className="absolute bottom-2 left-2 px-2.5 py-1 rounded bg-[#1e1b19]/85 text-white text-[11px] font-display font-medium backdrop-blur-xs">
+                              Slot #{post.slotIndex !== null ? post.slotIndex + 1 : ""} · {post.taskTitle}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Header / Timestamp */}
+                        <div className="flex items-center justify-between mb-1.5 gap-2">
+                          <div className="flex flex-col min-w-0">
+                            <span className="font-display font-bold text-sm text-[#1e1b19] leading-tight truncate">
+                              {post.eventBadgeLabel || post.collegeDept || "Campus Photo"}
+                            </span>
+                            <span className="font-body text-[11px] text-[#6e5652]">
+                              {formatTimeAgo(post.createdAt)}
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-display font-semibold px-2 py-0.5 rounded bg-[#f5ece9] text-[#5a413d] border border-[#e8ded5] shrink-0">
+                            {post.displayName}
+                          </span>
+                        </div>
+
+                        {/* Caption */}
+                        {post.caption && (
+                          <p className="font-body text-xs sm:text-[13px] text-[#5a413d] leading-relaxed">
+                            {post.caption}
+                          </p>
+                        )}
+                      </>
                     )}
 
                     {/* Delete Action on Polaroid */}
@@ -704,6 +774,7 @@ export function PersonalGalleryView({
         currentDay={currentDay}
         isEventActive={isEventActive}
         isRaffleActive={isRaffleActive}
+        activeEvent={activeEvent}
         bingoTasks={tasks.map((t) => ({
           id: t.id,
           slotIndex: t.slotIndex,
