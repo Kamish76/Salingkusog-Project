@@ -153,7 +153,14 @@ export async function runEventsAndNotesTest() {
   }
   const layoutSrc = fs.readFileSync(path.resolve(process.cwd(), "src/app/layout.tsx"), "utf8");
   assert.ok(!layoutSrc.includes("h-full antialiased"), "Root <html> must not set h-full alongside min-h-[100dvh] body");
-  console.log("  ✔ Single-scroller overflow-x-clip & out-of-order modal scroll-lock safety verified\n");
+
+  // 7. Regression guards for live eviction, filter race, and paused-event tagging
+  const boardSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/landing/memory-board.tsx"), "utf8");
+  assert.ok(boardSrc.includes("filterRequestIdRef"), "memory-board.tsx must guard filter pill switches against stale responses");
+  assert.ok(boardSrc.includes("prevTs > oldestLiveTs"), "memory-board.tsx must ignore LIMIT 20 tail evictions during live updates");
+  const postsActionSrc = fs.readFileSync(path.resolve(process.cwd(), "src/app/actions/posts.ts"), "utf8");
+  assert.ok(postsActionSrc.includes("const effectiveEventId"), "posts.ts must not tag new posts with a paused event_id");
+  console.log("  ✔ Single-scroller, live-eviction, filter-race & paused-event guards verified\n");
 }
 
 if (process.argv[1]?.endsWith("test-events-and-notes.ts")) {

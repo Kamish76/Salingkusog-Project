@@ -109,7 +109,8 @@ export function MemoryBoard({
   const [appendedPosts, setAppendedPosts] = useState<PostRecord[]>([]);
   const [pendingRealtimePosts, setPendingRealtimePosts] = useState<PostRecord[]>([]);
   const [remotelyDeletedIds, setRemotelyDeletedIds] = useState<Set<string>>(new Set());
-  const lastLiveRowIdsRef = useRef<Set<string> | null>(null);
+  const lastLiveRowsRef = useRef<Map<string, number> | null>(null);
+  const filterRequestIdRef = useRef(0);
 
   const basePosts = useMemo(
     () => (eventFilter === "all" ? posts : filteredInitialPosts ?? []),
@@ -142,10 +143,12 @@ export function MemoryBoard({
 
   const handleSelectFilter = async (nextFilter: string) => {
     if (nextFilter === eventFilter) return;
+    const reqId = ++filterRequestIdRef.current;
     setEventFilter(nextFilter);
     setAppendedPosts([]);
     setPendingRealtimePosts([]);
     if (nextFilter === "all") {
+      setIsSwitchingFilter(false);
       setFilteredInitialPosts(null);
       setHasMore(posts.length >= 10);
       return;
@@ -153,6 +156,7 @@ export function MemoryBoard({
     setIsSwitchingFilter(true);
     try {
       const res = await loadMorePostsAction(null, null, 10, nextFilter);
+      if (filterRequestIdRef.current !== reqId) return;
       if (res.success) {
         setFilteredInitialPosts(res.posts);
         setHasMore(res.hasMore);
@@ -161,11 +165,14 @@ export function MemoryBoard({
         setHasMore(false);
       }
     } catch (err) {
+      if (filterRequestIdRef.current !== reqId) return;
       console.error("Failed to filter posts:", err);
       setFilteredInitialPosts([]);
       setHasMore(false);
     } finally {
-      setIsSwitchingFilter(false);
+      if (filterRequestIdRef.current === reqId) {
+        setIsSwitchingFilter(false);
+      }
     }
   };
 
@@ -176,12 +183,23 @@ export function MemoryBoard({
       const liveRows = rawRows
         .map((r) => normalizeLivePost(r))
         .filter((r): r is PostRecord => r !== null);
-      const liveIds = new Set(liveRows.map((r) => r.id));
+      const liveMap = new Map<string, number>();
+      let oldestLiveTs = Infinity;
+      for (const row of liveRows) {
+        const ts = new Date(row.createdAt).getTime();
+        const safeTs = Number.isFinite(ts) ? ts : 0;
+        liveMap.set(row.id, safeTs);
+        if (safeTs < oldestLiveTs) oldestLiveTs = safeTs;
+      }
 
-      if (lastLiveRowIdsRef.current) {
+      if (lastLiveRowsRef.current) {
+        const windowFull = liveRows.length >= 20;
         const deletedIds: string[] = [];
-        for (const prevId of lastLiveRowIdsRef.current) {
-          if (!liveIds.has(prevId)) deletedIds.push(prevId);
+        for (const [prevId, prevTs] of lastLiveRowsRef.current.entries()) {
+          // Ignore posts evicted past the LIMIT 20 tail when newer posts arrive
+          if (!liveMap.has(prevId) && (!windowFull || prevTs > oldestLiveTs)) {
+            deletedIds.push(prevId);
+          }
         }
         if (deletedIds.length > 0) {
           setRemotelyDeletedIds((prev) => {
@@ -191,7 +209,7 @@ export function MemoryBoard({
           });
         }
       }
-      lastLiveRowIdsRef.current = liveIds;
+      lastLiveRowsRef.current = liveMap;
 
       if (liveRows.length === 0) return;
 

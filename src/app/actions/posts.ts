@@ -191,6 +191,7 @@ export async function submitStudentPostAction(
     const activeCfg = activeConfigRows[0];
     const activeEventId: string | null = activeCfg?.active_event_id ? String(activeCfg.active_event_id) : null;
     const isEventActive = Boolean(activeCfg?.is_event_active ?? false);
+    const effectiveEventId: string | null = isEventActive ? activeEventId : null;
     const currentDay = Number(activeCfg?.current_day || 1);
     const isRaffleActive = Boolean(activeCfg?.is_raffle_active ?? false);
     const maxTicketsPerUser = Number(activeCfg?.max_tickets_per_user || 0);
@@ -248,7 +249,7 @@ export async function submitStudentPostAction(
         )
         VALUES (
           ${user.id}::uuid,
-          ${activeEventId ? sql`${activeEventId}::uuid` : null},
+          ${effectiveEventId ? sql`${effectiveEventId}::uuid` : null},
           'note',
           ${noteColor},
           ${noteRecipient},
@@ -281,7 +282,7 @@ export async function submitStudentPostAction(
           postType: "note",
           noteColor,
           noteRecipient,
-          eventId: activeEventId,
+          eventId: effectiveEventId,
           isAnonymous,
         },
       });
@@ -563,7 +564,7 @@ export async function submitStudentPostAction(
       )
       VALUES (
         ${user.id}::uuid,
-        ${activeEventId ? sql`${activeEventId}::uuid` : null},
+        ${effectiveEventId ? sql`${effectiveEventId}::uuid` : null},
         'photo',
         ${isAnonymous},
         ${displayName},
