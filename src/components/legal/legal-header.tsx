@@ -32,8 +32,8 @@ export function LegalHeader({ currentTab, isRaffleActive }: LegalHeaderProps) {
             <span className="hidden sm:inline">Campus Board</span>
             <span className="sm:hidden">Board</span>
           </Link>
-          <span className="text-xs text-[#8e706c] font-body border-l border-[#e8ded5] pl-2.5 hidden sm:inline">
-            Intramurals 2026
+          <span className="text-xs text-[#6e5652] font-body border-l border-[#e8ded5] pl-2.5 hidden sm:inline">
+            Viscan Wall
           </span>
         </div>
 

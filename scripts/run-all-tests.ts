@@ -24,6 +24,7 @@ import { runDayUploadConstraintsTest } from "./tests/test-day-upload-constraints
 import { runPostsPaginationTest } from "./tests/test-posts-pagination.ts";
 import { runLegalHeaderResponsiveTest } from "./tests/test-legal-header-responsive.ts";
 import { runLegalTokenWrappingTest } from "./tests/test-legal-token-wrapping.ts";
+import { runEventsAndNotesTest } from "./tests/test-events-and-notes.ts";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
@@ -172,6 +173,15 @@ async function runAllSuites() {
     results.push({ name: "Posts Keyset Pagination & Cursors", durationMs: Date.now() - t13, status: "PASSED" });
   } catch (err) {
     results.push({ name: "Posts Keyset Pagination & Cursors", durationMs: Date.now() - t13, status: "FAILED", error: (err as Error).message });
+  }
+
+  // Suite 15: Viscan Wall Events, Notes & Anonymity
+  const t14 = Date.now();
+  try {
+    await runEventsAndNotesTest();
+    results.push({ name: "Viscan Wall Events & Notes", durationMs: Date.now() - t14, status: "PASSED" });
+  } catch (err) {
+    results.push({ name: "Viscan Wall Events & Notes", durationMs: Date.now() - t14, status: "FAILED", error: (err as Error).message });
   }
 
   const totalTime = ((Date.now() - startTime) / 1000).toFixed(2);

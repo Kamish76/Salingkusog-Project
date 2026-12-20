@@ -27,6 +27,12 @@ import {
   VALID_REPORT_REASONS,
 } from "@/lib/consent-predicates";
 import { validatePaginationCursor } from "@/lib/pagination";
+import {
+  isValidNoteColor,
+  sanitizeNoteRecipient,
+  toPublicPost,
+  type PublicPostRecord,
+} from "@/lib/events";
 
 export type { ReportReason };
 
@@ -156,27 +162,172 @@ export async function submitStudentPostAction(
     }
   }
 
-  stage = "storage_config";
-  if (!isStorageConfigured()) {
-    const errorCode = makeUploadErrorCode();
-    await logUploadFailure({
-      errorCode,
-      stage,
-      subsystem: "storage",
-      userMessage: "Storage is not configured on this environment.",
-      user,
-    });
-    return {
-      success: false,
-      error: "Storage is not configured on this environment.",
-      errorCode,
-      stage,
-    };
-  }
-
   let fileMeta: Record<string, unknown> = {};
 
   try {
+    const postType = formData.get("postType") === "note" ? "note" : "photo";
+    const caption = (formData.get("caption") as string)?.trim() || "";
+    const isAnonymous = formData.get("isAnonymous") === "true";
+    const displayName = isAnonymous ? "Anonymous Viscan" : user.name;
+    const rawNoteColor = formData.get("noteColor")?.toString().trim() || "butter";
+    const noteColor = isValidNoteColor(rawNoteColor) ? rawNoteColor : "butter";
+    const noteRecipient = sanitizeNoteRecipient(formData.get("noteRecipient")?.toString());
+
+    const activeConfigRows = await sql`
+      SELECT
+        ec.active_event_id,
+        COALESCE(ec.current_day, 1) AS current_day,
+        COALESCE(ec.is_event_active, false) AS is_event_active,
+        COALESCE(ec.is_raffle_active, false) AS is_raffle_active,
+        COALESCE(ec.max_tickets_per_user, 0) AS max_tickets_per_user,
+        e.name AS active_event_name,
+        COALESCE(e.has_bingo, false) AS active_event_has_bingo,
+        COALESCE(e.has_raffle, false) AS active_event_has_raffle
+      FROM public.event_config ec
+      LEFT JOIN public.events e ON ec.active_event_id = e.id
+      WHERE ec.key = 'active_event'
+      LIMIT 1
+    `;
+    const activeCfg = activeConfigRows[0];
+    const activeEventId: string | null = activeCfg?.active_event_id ? String(activeCfg.active_event_id) : null;
+    const isEventActive = Boolean(activeCfg?.is_event_active ?? false);
+    const effectiveEventId: string | null = isEventActive ? activeEventId : null;
+    const currentDay = Number(activeCfg?.current_day || 1);
+    const isRaffleActive = Boolean(activeCfg?.is_raffle_active ?? false);
+    const maxTicketsPerUser = Number(activeCfg?.max_tickets_per_user || 0);
+    const activeEventHasBingo = Boolean(activeEventId && activeCfg?.active_event_has_bingo);
+    const activeEventHasRaffle = Boolean(activeEventId && activeCfg?.active_event_has_raffle);
+
+    if (postType === "note") {
+      stage = "note_validation";
+      const attemptedTask = (formData.get("bingoTaskId") as string)?.trim() || null;
+      if (attemptedTask) {
+        return { success: false, error: "Sticky notes cannot be linked to a bingo photo slot.", stage };
+      }
+      if (!caption) {
+        return { success: false, error: "Please write a message before pinning your note.", stage };
+      }
+      if (caption.length > 400) {
+        return { success: false, error: "Sticky notes are limited to 400 characters.", stage };
+      }
+
+      stage = "moderation";
+      const textToModerate = noteRecipient ? `To: ${noteRecipient}\n${caption}` : caption;
+      const moderation = await moderatePostContent(null, "", textToModerate);
+      if (moderation.status === "rejected") {
+        const errorCode = makeUploadErrorCode("MOD");
+        const userMessage =
+          "Your note could not be posted because it was flagged by our community safety guidelines. Please keep it kind.";
+        await logUploadFailure({
+          errorCode,
+          stage,
+          subsystem: "moderation",
+          userMessage,
+          rawError: moderation.reason || "Flagged by content moderation",
+          user,
+          meta: { postType: "note", flaggedCategories: moderation.flaggedCategories || [] },
+        });
+        return { success: false, error: userMessage, errorCode, stage };
+      }
+
+      stage = "database_insert";
+      const inserted = await sql`
+        INSERT INTO public.posts (
+          user_id,
+          event_id,
+          post_type,
+          note_color,
+          note_recipient,
+          is_anonymous,
+          display_name,
+          college_dept,
+          image_url,
+          caption,
+          is_bingo_entry,
+          bingo_task_id,
+          status
+        )
+        VALUES (
+          ${user.id}::uuid,
+          ${effectiveEventId ? sql`${effectiveEventId}::uuid` : null},
+          'note',
+          ${noteColor},
+          ${noteRecipient},
+          ${isAnonymous},
+          ${displayName},
+          NULL,
+          NULL,
+          ${caption},
+          false,
+          NULL,
+          'published'
+        )
+        RETURNING id
+      `;
+      const newPostId = inserted[0]?.id ? String(inserted[0].id) : undefined;
+
+      await recordActivityLog({
+        actionType: "POST_SUBMIT",
+        category: "user",
+        actorId: user.id,
+        actorName: user.name,
+        actorEmail: user.email,
+        actorRole: user.role,
+        targetId: newPostId || null,
+        targetType: "post",
+        description: `[Sticky Note] Pinned a ${noteColor} note${noteRecipient ? ` (To: ${noteRecipient})` : ""}${caption ? ` · "${caption.slice(0, 50)}"` : ""}`,
+        metadata: {
+          postId: newPostId || null,
+          uploadChannel: "sticky_note",
+          postType: "note",
+          noteColor,
+          noteRecipient,
+          eventId: effectiveEventId,
+          isAnonymous,
+        },
+      });
+
+      if (moderation.status === "outage_fallback" && newPostId) {
+        await recordActivityLog({
+          actionType: "MODERATION_OUTAGE_BYPASS",
+          category: "system",
+          actorId: user.id,
+          actorName: user.name,
+          actorEmail: user.email,
+          actorRole: user.role,
+          targetId: newPostId,
+          targetType: "post",
+          description: `Sticky note posted during OpenAI moderation outage. Manual review recommended. (${moderation.reason || "Upstream unavailable"})`,
+          metadata: { postId: newPostId, postType: "note", isAnonymous },
+        });
+      }
+
+      stage = "revalidate";
+      revalidatePath("/");
+      revalidatePath("/gallery");
+      revalidatePath("/dev");
+      revalidatePath("/dev/logs");
+      return { success: true, postId: newPostId };
+    }
+
+    stage = "storage_config";
+    if (!isStorageConfigured()) {
+      const errorCode = makeUploadErrorCode();
+      await logUploadFailure({
+        errorCode,
+        stage,
+        subsystem: "storage",
+        userMessage: "Storage is not configured on this environment.",
+        user,
+      });
+      return {
+        success: false,
+        error: "Storage is not configured on this environment.",
+        errorCode,
+        stage,
+      };
+    }
+
     stage = "file_validation";
     const file = formData.get("file");
     if (!file || !(file instanceof File)) {
@@ -232,9 +383,6 @@ export async function submitStudentPostAction(
       };
     }
 
-    const caption = (formData.get("caption") as string)?.trim() || "";
-    const isAnonymous = formData.get("isAnonymous") === "true";
-
     let validatedSlotIndex: number | null = null;
     let validatedTaskTitle: string | null = null;
 
@@ -246,32 +394,20 @@ export async function submitStudentPostAction(
         return { success: false, error: "Invalid bingo challenge identifier.", stage };
       }
 
-      // 1. Check live event status and current day from database
-      const eventConfigRows = await sql`
-        SELECT 
-          COALESCE(current_day, 1) as current_day,
-          COALESCE(is_event_active, true) as is_event_active
-        FROM public.event_config 
-        WHERE key = 'active_event' 
-        LIMIT 1
-      `;
-      const isEventActive = Boolean(eventConfigRows[0]?.is_event_active ?? true);
-      const currentDay = Number(eventConfigRows[0]?.current_day || 1);
-
-      if (!isEventActive) {
+      if (!activeEventId || !activeEventHasBingo || !isEventActive) {
         return { success: false, error: "Bingo uploads are currently paused.", stage };
       }
 
-      // 2. Check task record, active status, and unlock day
+      // Check task record belongs to the active event, is active, and is unlocked
       const taskRows = await sql`
-        SELECT id, slot_index, title, unlock_day, is_active
+        SELECT id, slot_index, title, unlock_day, is_active, event_id
         FROM public.bingo_tasks
         WHERE id = ${bingoTaskId}::uuid
         LIMIT 1
       `;
 
-      if (taskRows.length === 0) {
-        return { success: false, error: "Bingo challenge not found.", stage };
+      if (taskRows.length === 0 || String(taskRows[0].event_id) !== activeEventId) {
+        return { success: false, error: "Bingo challenge not found for the active event.", stage };
       }
 
       const task = taskRows[0];
@@ -385,8 +521,6 @@ export async function submitStudentPostAction(
       };
     }
 
-    const displayName = isAnonymous ? "Anonymous Student" : user.name;
-
     // Check if replacing an existing photo for this bingo task
     stage = "database_insert";
     let replacedPostId: string | null = null;
@@ -417,6 +551,8 @@ export async function submitStudentPostAction(
     const insertedPosts = await sql`
       INSERT INTO public.posts (
         user_id,
+        event_id,
+        post_type,
         is_anonymous,
         display_name,
         college_dept,
@@ -428,6 +564,8 @@ export async function submitStudentPostAction(
       )
       VALUES (
         ${user.id}::uuid,
+        ${effectiveEventId ? sql`${effectiveEventId}::uuid` : null},
+        'photo',
         ${isAnonymous},
         ${displayName},
         NULL,
@@ -465,138 +603,141 @@ export async function submitStudentPostAction(
       }
     }
 
-    // Evaluate dynamic raffle rules (Bingo lines, Milestones, and Memory Drops)
+    // Evaluate dynamic raffle rules only when an active event has raffle enabled
     stage = "raffle_evaluation";
-    const userProgressRows = await sql`
-      SELECT bt.slot_index, ubp.task_id, ubp.post_id
-      FROM public.user_bingo_progress ubp
-      JOIN public.bingo_tasks bt ON ubp.task_id = bt.id
-      WHERE ubp.user_id = ${user.id}::uuid
-    `;
+    if (activeEventId && activeEventHasRaffle && isRaffleActive) {
+      const userProgressRows = await sql`
+        SELECT bt.slot_index, ubp.task_id, ubp.post_id
+        FROM public.user_bingo_progress ubp
+        JOIN public.bingo_tasks bt ON ubp.task_id = bt.id
+        WHERE ubp.user_id = ${user.id}::uuid
+          AND bt.event_id = ${activeEventId}::uuid
+      `;
 
-    const memoryDropCountRows = await sql`
-      SELECT count(*)::int as count
-      FROM public.posts p
-      WHERE p.user_id = ${user.id}::uuid
-        AND p.status = 'published'
-        AND p.id NOT IN (
-          SELECT post_id FROM public.user_bingo_progress WHERE post_id IS NOT NULL AND user_id = ${user.id}::uuid
-        )
-    `;
-    const memoryDropCount = Number(memoryDropCountRows[0]?.count || 0);
+      const memoryDropCountRows = await sql`
+        SELECT count(*)::int as count
+        FROM public.posts p
+        WHERE p.user_id = ${user.id}::uuid
+          AND p.event_id = ${activeEventId}::uuid
+          AND p.post_type = 'photo'
+          AND p.status = 'published'
+          AND p.id NOT IN (
+            SELECT post_id FROM public.user_bingo_progress WHERE post_id IS NOT NULL AND user_id = ${user.id}::uuid
+          )
+      `;
+      const memoryDropCount = Number(memoryDropCountRows[0]?.count || 0);
 
-    const existingRaffles = await sql`
-      SELECT rule_key, line_type, line_index
-      FROM public.raffle_entries
-      WHERE user_id = ${user.id}::uuid
-        AND status != 'disqualified'
-    `;
+      const existingRaffles = await sql`
+        SELECT rule_key, line_type, line_index
+        FROM public.raffle_entries
+        WHERE user_id = ${user.id}::uuid
+          AND event_id = ${activeEventId}::uuid
+          AND status != 'disqualified'
+      `;
 
-    const completedSlots = userProgressRows.map((r) => Number(r.slot_index));
-    const existingClaims: ExistingRaffleClaim[] = existingRaffles.map((r) => ({
-      ruleKey: r.rule_key,
-      lineType: r.line_type,
-      lineIndex: Number(r.line_index),
-    }));
+      const completedSlots = userProgressRows.map((r) => Number(r.slot_index));
+      const existingClaims: ExistingRaffleClaim[] = existingRaffles.map((r) => ({
+        ruleKey: r.rule_key,
+        lineType: r.line_type,
+        lineIndex: Number(r.line_index),
+      }));
 
-    // Check if raffle system is active and student ticket cap
-    const configRows = await sql`
-      SELECT is_raffle_active, max_tickets_per_user FROM public.event_config WHERE key = 'active_event' LIMIT 1
-    `;
-    const isRaffleActive = configRows[0]?.is_raffle_active ?? true;
-    const maxTicketsPerUser = Number(configRows[0]?.max_tickets_per_user || 0);
+      // Fetch active rules from database
+      const ruleRows = await sql`
+        SELECT id, rule_key, name, category, description, tickets_awarded, is_active
+        FROM public.raffle_rules
+        WHERE is_active = true
+      `;
+      const rules: RaffleRuleRecord[] = ruleRows.map((r) => ({
+        id: r.id,
+        ruleKey: r.rule_key,
+        name: r.name,
+        category: r.category as RaffleRuleCategory,
+        description: r.description,
+        ticketsAwarded: Number(r.tickets_awarded),
+        isActive: Boolean(r.is_active),
+      }));
 
-    // Fetch active rules from database
-    const ruleRows = await sql`
-      SELECT id, rule_key, name, category, description, tickets_awarded, is_active
-      FROM public.raffle_rules
-      WHERE is_active = true
-    `;
-    const rules: RaffleRuleRecord[] = ruleRows.map((r) => ({
-      id: r.id,
-      ruleKey: r.rule_key,
-      name: r.name,
-      category: r.category as RaffleRuleCategory,
-      description: r.description,
-      ticketsAwarded: Number(r.tickets_awarded),
-      isActive: Boolean(r.is_active),
-    }));
+      if (rules.length > 0) {
+        const evaluation = evaluateRaffleRules(rules, {
+          completedSlotIndexes: completedSlots,
+          memoryDropCount,
+          existingClaims,
+          maxTicketsPerUser,
+        });
 
-    if (isRaffleActive && rules.length > 0) {
-      const evaluation = evaluateRaffleRules(rules, {
-        completedSlotIndexes: completedSlots,
-        memoryDropCount,
-        existingClaims,
-        maxTicketsPerUser,
-      });
+        for (const reward of evaluation.eligibleRewards) {
+          let taskIds: string[] = [];
+          let postIds: string[] = [];
 
-      for (const reward of evaluation.eligibleRewards) {
-        let taskIds: string[] = [];
-        let postIds: string[] = [];
+          if (reward.category === "bingo_line" && reward.taskSlotIndexes) {
+            taskIds = reward.taskSlotIndexes
+              .map((slot) => userProgressRows.find((r) => Number(r.slot_index) === slot)?.task_id)
+              .filter(Boolean);
+            postIds = reward.taskSlotIndexes
+              .map((slot) => userProgressRows.find((r) => Number(r.slot_index) === slot)?.post_id)
+              .filter(Boolean);
+          } else if (reward.category === "milestone") {
+            taskIds = userProgressRows.map((r) => r.task_id).filter(Boolean);
+            postIds = userProgressRows.map((r) => r.post_id).filter(Boolean);
+          } else if (reward.category === "memory_drop") {
+            postIds = [newPostId];
+          }
 
-        if (reward.category === "bingo_line" && reward.taskSlotIndexes) {
-          taskIds = reward.taskSlotIndexes
-            .map((slot) => userProgressRows.find((r) => Number(r.slot_index) === slot)?.task_id)
-            .filter(Boolean);
-          postIds = reward.taskSlotIndexes
-            .map((slot) => userProgressRows.find((r) => Number(r.slot_index) === slot)?.post_id)
-            .filter(Boolean);
-        } else if (reward.category === "milestone") {
-          taskIds = userProgressRows.map((r) => r.task_id).filter(Boolean);
-          postIds = userProgressRows.map((r) => r.post_id).filter(Boolean);
-        } else if (reward.category === "memory_drop") {
-          postIds = [newPostId];
-        }
+          for (let i = 0; i < reward.ticketsAwarded; i++) {
+            const generatedCode = generateRaffleCode();
+            const claimIndex = i === 0 ? reward.lineIndex : 100 * i + reward.lineIndex;
 
-        for (let i = 0; i < reward.ticketsAwarded; i++) {
-          const generatedCode = generateRaffleCode();
-          const claimIndex = i === 0 ? reward.lineIndex : 100 * i + reward.lineIndex;
+            await sql`
+              DELETE FROM public.raffle_entries
+              WHERE event_id = ${activeEventId}::uuid
+                AND user_id = ${user.id}::uuid
+                AND line_type = ${reward.lineType}
+                AND line_index = ${claimIndex}
+                AND status = 'disqualified'
+            `;
 
-          await sql`
-            DELETE FROM public.raffle_entries
-            WHERE user_id = ${user.id}::uuid
-              AND line_type = ${reward.lineType}
-              AND line_index = ${claimIndex}
-              AND status = 'disqualified'
-          `;
+            const insertRes = await sql`
+              WITH user_lock AS (
+                SELECT pg_advisory_xact_lock(hashtext('raffle_' || ${user.id}::text))
+              ),
+              user_ticket_count AS (
+                SELECT count(*)::int AS total
+                FROM public.raffle_entries, user_lock
+                WHERE event_id = ${activeEventId}::uuid
+                  AND user_id = ${user.id}::uuid
+                  AND status != 'disqualified'
+              )
+              INSERT INTO public.raffle_entries (
+                raffle_code,
+                event_id,
+                user_id,
+                line_type,
+                line_index,
+                task_ids,
+                post_ids,
+                rule_key,
+                status
+              )
+              SELECT
+                ${generatedCode},
+                ${activeEventId}::uuid,
+                ${user.id}::uuid,
+                ${reward.lineType},
+                ${claimIndex},
+                ${taskIds}::uuid[],
+                ${postIds}::uuid[],
+                ${reward.ruleKey},
+                'valid'
+              FROM user_ticket_count
+              WHERE (${maxTicketsPerUser}::int <= 0 OR user_ticket_count.total < ${maxTicketsPerUser}::int)
+              ON CONFLICT (event_id, user_id, line_type, line_index) DO NOTHING
+              RETURNING id
+            `;
 
-          const insertRes = await sql`
-            WITH user_lock AS (
-              SELECT pg_advisory_xact_lock(hashtext('raffle_' || ${user.id}::text))
-            ),
-            user_ticket_count AS (
-              SELECT count(*)::int AS total
-              FROM public.raffle_entries, user_lock
-              WHERE user_id = ${user.id}::uuid
-                AND status != 'disqualified'
-            )
-            INSERT INTO public.raffle_entries (
-              raffle_code,
-              user_id,
-              line_type,
-              line_index,
-              task_ids,
-              post_ids,
-              rule_key,
-              status
-            )
-            SELECT
-              ${generatedCode},
-              ${user.id}::uuid,
-              ${reward.lineType},
-              ${claimIndex},
-              ${taskIds}::uuid[],
-              ${postIds}::uuid[],
-              ${reward.ruleKey},
-              'valid'
-            FROM user_ticket_count
-            WHERE (${maxTicketsPerUser}::int <= 0 OR user_ticket_count.total < ${maxTicketsPerUser}::int)
-            ON CONFLICT (user_id, line_type, line_index) DO NOTHING
-            RETURNING id
-          `;
-
-          if (insertRes.length > 0) {
-            newRaffleCode = generatedCode;
+            if (insertRes.length > 0) {
+              newRaffleCode = generatedCode;
+            }
           }
         }
       }
@@ -989,74 +1130,106 @@ export async function reportPhotoAction(
 
 export interface LoadMorePostsResult {
   success: boolean;
-  posts: Array<{
-    id: string;
-    userId: string;
-    displayName: string;
-    collegeDept: string | null;
-    imageUrl: string;
-    caption: string | null;
-    isBingoEntry: boolean;
-    taskTitle: string | null;
-    slotIndex: number | null;
-    createdAt: string;
-  }>;
+  posts: PublicPostRecord[];
   hasMore: boolean;
   error?: string;
 }
 
 export async function loadMorePostsAction(
-  cursorCreatedAt: string,
-  cursorId: string,
-  limit = 10
+  cursorCreatedAt?: string | null,
+  cursorId?: string | null,
+  limit = 10,
+  eventFilter = "all"
 ): Promise<LoadMorePostsResult> {
   try {
-    const validation = validatePaginationCursor(cursorCreatedAt, cursorId);
-    if (!validation.isValid) {
-      return {
-        success: false,
-        posts: [],
-        hasMore: false,
-        error: validation.error || "Invalid pagination cursor",
-      };
+    const hasCursor = Boolean(cursorCreatedAt || cursorId);
+    if (hasCursor) {
+      const validation = validatePaginationCursor(cursorCreatedAt || "", cursorId || "");
+      if (!validation.isValid) {
+        return {
+          success: false,
+          posts: [],
+          hasMore: false,
+          error: validation.error || "Invalid pagination cursor",
+        };
+      }
     }
 
     const safeLimit = Math.min(Math.max(1, limit), 20);
+    const normalizedFilter = (eventFilter || "all").trim();
 
-    const rows = await sql`
-      SELECT 
+    // Run DB query concurrently with a bounded session check so cross-region auth latency never stalls infinite scroll
+    const userPromise = Promise.race([
+      getCurrentUser().catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+    ]);
+
+    const rowsPromise = sql`
+      SELECT
         p.id,
         p.user_id,
-        COALESCE(p.display_name, 'Student') as display_name,
+        p.is_anonymous,
+        p.display_name,
         p.college_dept,
         p.image_url,
         p.caption,
+        p.post_type,
+        p.note_color,
+        p.note_recipient,
         p.is_bingo_entry,
+        p.event_id,
+        e.slug AS event_slug,
+        e.name AS event_badge_label,
         p.created_at,
-        bt.title as task_title,
+        bt.title AS task_title,
         bt.slot_index
       FROM public.posts p
       LEFT JOIN public.bingo_tasks bt ON p.bingo_task_id = bt.id
+      LEFT JOIN public.events e ON p.event_id = e.id
       WHERE p.status = 'published'
-        AND p.image_url IS NOT NULL 
-        AND TRIM(p.image_url) != ''
-        AND (p.created_at, p.id) < (${cursorCreatedAt}::timestamptz, ${cursorId}::uuid)
+        AND (
+          (p.post_type = 'note' AND p.caption IS NOT NULL AND TRIM(p.caption) != '')
+          OR (p.image_url IS NOT NULL AND TRIM(p.image_url) != '')
+        )
+        AND (
+          ${normalizedFilter}::text = 'all'
+          OR (${normalizedFilter}::text = 'general' AND p.event_id IS NULL)
+          OR e.slug = ${normalizedFilter}
+        )
+        AND (
+          ${!hasCursor}::boolean
+          OR (p.created_at, p.id) < (${cursorCreatedAt || null}::timestamptz, ${cursorId || null}::uuid)
+        )
       ORDER BY p.created_at DESC, p.id DESC
       LIMIT ${safeLimit}
     `;
 
-    const posts = rows.map((r) => ({
-      id: r.id,
-      userId: r.user_id,
-      displayName: r.display_name,
-      collegeDept: r.college_dept,
-      imageUrl: r.image_url,
-      caption: r.caption,
-      isBingoEntry: Boolean(r.is_bingo_entry),
-      taskTitle: r.task_title,
-      slotIndex: r.slot_index !== null ? Number(r.slot_index) : null,
-      createdAt: typeof r.created_at === "string" ? r.created_at : new Date(r.created_at).toISOString(),
-    }));
+    const [user, rows] = await Promise.all([userPromise, rowsPromise]);
+
+    const posts = rows.map((r) =>
+      toPublicPost(
+        {
+          id: String(r.id),
+          userId: r.user_id ? String(r.user_id) : null,
+          isAnonymous: Boolean(r.is_anonymous),
+          displayName: r.display_name ? String(r.display_name) : null,
+          collegeDept: r.college_dept ? String(r.college_dept) : null,
+          imageUrl: r.image_url ? String(r.image_url) : null,
+          caption: r.caption ? String(r.caption) : null,
+          postType: r.post_type ? String(r.post_type) : "photo",
+          noteColor: r.note_color ? String(r.note_color) : null,
+          noteRecipient: r.note_recipient ? String(r.note_recipient) : null,
+          isBingoEntry: Boolean(r.is_bingo_entry),
+          eventId: r.event_id ? String(r.event_id) : null,
+          eventSlug: r.event_slug ? String(r.event_slug) : null,
+          eventBadgeLabel: r.event_badge_label ? String(r.event_badge_label) : null,
+          taskTitle: r.task_title ? String(r.task_title) : null,
+          slotIndex: r.slot_index !== null && r.slot_index !== undefined ? Number(r.slot_index) : null,
+          createdAt: typeof r.created_at === "string" ? r.created_at : new Date(r.created_at).toISOString(),
+        },
+        user?.id
+      )
+    );
 
     return {
       success: true,

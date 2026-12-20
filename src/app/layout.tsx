@@ -29,9 +29,9 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "Salingkusog | Collegiate Memory Board & 3x3 Intramurals Bingo",
+  title: "Viscan Wall | VSU Campus Anon Board & Events",
   description:
-    "Drop student memories into the infinite campus board, track your 3x3 Intramurals Bingo card, and share campus spirit.",
+    "Pin campus photos and anonymous warm pastel notes on Viscan Wall. Home to archived Salingkusog 2026 memories and seasonal VSU campus events.",
   robots: {
     index: false,
     follow: false,
@@ -42,9 +42,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html
       lang="en"
-      className={`${bricolage.variable} ${karla.variable} ${caveat.variable} h-full antialiased`}
+      className={`${bricolage.variable} ${karla.variable} ${caveat.variable} antialiased`}
     >
-      <body className="min-h-full flex flex-col font-body bg-[#fcf9f5] text-[#1e1b19] overflow-x-hidden w-full selection:bg-[#ffdcc4] selection:text-[#6f3800]">
+      <body className="min-h-[100dvh] flex flex-col font-body bg-[#fcf9f5] text-[#1e1b19] overflow-x-clip w-full selection:bg-[#eaf4ec] selection:text-[#1f452d]">
         {children}
       </body>
     </html>

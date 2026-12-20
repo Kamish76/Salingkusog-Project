@@ -28,3 +28,33 @@ export function formatTimeAgo(dateInput: string | Date): string {
   const diffDays = Math.floor(diffHour / 24);
   return `${diffDays}d ago`;
 }
+
+let activeBodyScrollLocks = 0;
+
+/**
+ * Reference-counted body scroll lock so layered modals closing out of order
+ * never leave document.body.style.overflow stuck at "hidden".
+ */
+export function lockBodyScroll(targetStyle?: { overflow: string }): () => void {
+  const style = targetStyle ?? (typeof document !== "undefined" ? document.body.style : null);
+  if (!style) return () => {};
+
+  activeBodyScrollLocks += 1;
+  style.overflow = "hidden";
+  let released = false;
+
+  return () => {
+    if (released) return;
+    released = true;
+    activeBodyScrollLocks = Math.max(0, activeBodyScrollLocks - 1);
+    if (activeBodyScrollLocks === 0) {
+      style.overflow = "";
+    }
+  };
+}
+
+export function clearStaleBodyScrollLock(): void {
+  if (typeof document !== "undefined" && activeBodyScrollLocks === 0 && document.body.style.overflow === "hidden") {
+    document.body.style.overflow = "";
+  }
+}

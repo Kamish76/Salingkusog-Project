@@ -4,6 +4,10 @@
 :root {
   --background: #fcf9f5;
   --foreground: #1e1b19;
+  --board-accent: #2d5a3d;
+  --board-accent-dark: #1f452d;
+  --board-accent-soft: #eaf4ec;
+  --board-accent-border: #c4dcc9;
 }
 
 @theme inline {

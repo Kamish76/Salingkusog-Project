@@ -13,6 +13,7 @@ export function DevNav({ isSuperAdmin = false }: { isSuperAdmin?: boolean }) {
   ];
 
   const superAdminItems = [
+    { label: "Events & Modes", href: "/dev/events", badge: "WALL" },
     { label: "User & Role Management", href: "/dev/users" },
     { label: "Audit & Activity Logs", href: "/dev/logs", badge: "SUPERADMIN" },
     { label: "Developer Tools", href: "/dev/tools", badge: "SUITE" },

@@ -17,14 +17,14 @@ export interface ModerationResult {
 const MAX_MODERATION_BYTES = 4 * 1024 * 1024; // 4 MB
 
 export async function moderatePostContent(
-  imageBuffer: Uint8Array,
+  imageBuffer: Uint8Array | null,
   mimeType: string,
   caption?: string | null,
   timeoutMs: number = 5000,
   apiKeyOverride?: string,
   fetchFn: typeof fetch = fetch
 ): Promise<ModerationResult> {
-  if (imageBuffer.length > MAX_MODERATION_BYTES) {
+  if (imageBuffer && imageBuffer.length > MAX_MODERATION_BYTES) {
     return {
       status: "rejected",
       reason: "Photo exceeds 4MB. Please compress or downscale your photo before uploading.",
@@ -40,27 +40,30 @@ export async function moderatePostContent(
     };
   }
 
-  // Multimodal payload format for omni-moderation-latest
-  const base64Image = Buffer.from(imageBuffer).toString("base64");
-  const dataUrl = `data:${mimeType};base64,${base64Image}`;
-
   const inputs: Array<
     | { type: "image_url"; image_url: { url: string } }
     | { type: "text"; text: string }
-  > = [
-    {
+  > = [];
+
+  if (imageBuffer) {
+    const base64Image = Buffer.from(imageBuffer).toString("base64");
+    inputs.push({
       type: "image_url",
       image_url: {
-        url: dataUrl,
+        url: `data:${mimeType};base64,${base64Image}`,
       },
-    },
-  ];
+    });
+  }
 
   if (caption && caption.trim()) {
     inputs.push({
       type: "text",
       text: caption.trim(),
     });
+  }
+
+  if (inputs.length === 0) {
+    return { status: "approved" };
   }
 
   const controller = new AbortController();

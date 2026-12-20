@@ -5,8 +5,16 @@ import { sql } from "@/lib/db";
 import { AuthButton } from "@/components/auth-button";
 import { PersonalGalleryView } from "@/components/gallery/personal-gallery-view";
 import type { PostRecord } from "@/components/landing/memory-board";
-import type { BingoTaskItem, UserProgressItem } from "@/components/landing/floating-bingo-modal";
+import {
+  DEFAULT_BOARD,
+  getEventThemeTokens,
+  isValidEventTheme,
+  toPublicPost,
+  type EventRecord,
+} from "@/lib/events";
 
+
+import type { BingoTaskItem, UserProgressItem } from "@/components/landing/floating-bingo-modal";
 
 export const instant = false;
 
@@ -24,48 +32,70 @@ export default async function PersonalGalleryPage() {
 
   // Fetch initial gallery data concurrently to eliminate sequential waterfall latency
   const configPromise = sql`
-    SELECT 
-      COALESCE(current_day, 1) as current_day,
-      COALESCE(is_event_active, true) as is_event_active,
-      COALESCE(is_raffle_active, false) as is_raffle_active
-    FROM public.event_config
-    WHERE key = 'active_event'
+    SELECT
+      ec.active_event_id,
+      COALESCE(ec.current_day, 1) as current_day,
+      COALESCE(ec.is_event_active, false) as is_event_active,
+      COALESCE(ec.is_raffle_active, false) as is_raffle_active,
+      e.slug AS active_event_slug,
+      e.name AS active_event_name,
+      e.tagline AS active_event_tagline,
+      e.theme AS active_event_theme,
+      COALESCE(e.has_bingo, false) AS active_event_has_bingo,
+      COALESCE(e.has_raffle, false) AS active_event_has_raffle
+    FROM public.event_config ec
+    LEFT JOIN public.events e ON ec.active_event_id = e.id
+    WHERE ec.key = 'active_event'
     LIMIT 1
   `;
 
   const postRowsPromise = sql`
-    SELECT 
+    SELECT
       p.id,
       p.user_id,
-      COALESCE(p.display_name, 'Student') as display_name,
+      p.is_anonymous,
+      COALESCE(p.display_name, 'Anonymous Viscan') as display_name,
       p.college_dept,
       p.image_url,
       p.caption,
+      p.post_type,
+      p.note_color,
+      p.note_recipient,
       p.is_bingo_entry,
+      p.event_id,
+      e.slug AS event_slug,
+      e.name AS event_badge_label,
       p.created_at,
       bt.title as task_title,
       bt.slot_index
     FROM public.posts p
     LEFT JOIN public.bingo_tasks bt ON p.bingo_task_id = bt.id
-    WHERE p.user_id = ${user.id}::uuid 
+    LEFT JOIN public.events e ON p.event_id = e.id
+    WHERE p.user_id = ${user.id}::uuid
       AND p.status = 'published'
-      AND p.image_url IS NOT NULL 
-      AND TRIM(p.image_url) != ''
-    ORDER BY p.created_at DESC
+      AND (
+        (p.post_type = 'note' AND p.caption IS NOT NULL AND TRIM(p.caption) != '')
+        OR (p.image_url IS NOT NULL AND TRIM(p.image_url) != '')
+      )
+    ORDER BY p.created_at DESC, p.id DESC
     LIMIT 50
   `;
 
   const taskRowsPromise = sql`
-    SELECT id, slot_index, title, description, category, unlock_day, requires_selfie, is_active
-    FROM public.bingo_tasks
-    ORDER BY slot_index ASC
+    SELECT bt.id, bt.slot_index, bt.title, bt.description, bt.category, bt.unlock_day, bt.requires_selfie, bt.is_active
+    FROM public.bingo_tasks bt
+    WHERE bt.event_id = COALESCE(
+      (SELECT active_event_id FROM public.event_config WHERE key = 'active_event' LIMIT 1),
+      (SELECT id FROM public.events WHERE slug = 'salingkusog-2026' LIMIT 1)
+    )
+    ORDER BY bt.slot_index ASC
   `;
 
   const progressRowsPromise = sql`
-    SELECT 
-      bt.slot_index, 
-      ubp.task_id, 
-      ubp.post_id, 
+    SELECT
+      bt.slot_index,
+      ubp.task_id,
+      ubp.post_id,
       ubp.completed_at,
       p.image_url,
       p.caption
@@ -73,6 +103,10 @@ export default async function PersonalGalleryPage() {
     JOIN public.bingo_tasks bt ON ubp.task_id = bt.id
     LEFT JOIN public.posts p ON ubp.post_id = p.id
     WHERE ubp.user_id = ${user.id}::uuid
+      AND bt.event_id = COALESCE(
+        (SELECT active_event_id FROM public.event_config WHERE key = 'active_event' LIMIT 1),
+        (SELECT id FROM public.events WHERE slug = 'salingkusog-2026' LIMIT 1)
+      )
   `;
 
   const consentPromise = sql`
@@ -91,22 +125,47 @@ export default async function PersonalGalleryPage() {
   ]);
 
   const currentDay = Number(configRows[0]?.current_day || 1);
-  const isEventActive = Boolean(configRows[0]?.is_event_active ?? true);
-  const isRaffleActive = Boolean(configRows[0]?.is_raffle_active);
+  const isEventActive = Boolean(configRows[0]?.is_event_active ?? false);
+  const isRaffleActive = Boolean(configRows[0]?.is_raffle_active ?? false);
   const agreedPromotionalUse = Boolean(consentRows[0]?.agreed_promotional_use);
 
-  const posts: PostRecord[] = postRows.map((r) => ({
-    id: r.id,
-    userId: r.user_id,
-    displayName: r.display_name,
-    collegeDept: r.college_dept,
-    imageUrl: r.image_url,
-    caption: r.caption,
-    isBingoEntry: Boolean(r.is_bingo_entry),
-    taskTitle: r.task_title,
-    slotIndex: r.slot_index !== null ? Number(r.slot_index) : null,
-    createdAt: r.created_at,
-  }));
+  const activeEvent: EventRecord | null = configRows[0]?.active_event_id
+    ? {
+        id: String(configRows[0].active_event_id),
+        slug: String(configRows[0].active_event_slug || "event"),
+        name: String(configRows[0].active_event_name || "Campus Event"),
+        tagline: configRows[0].active_event_tagline ? String(configRows[0].active_event_tagline) : null,
+        theme: isValidEventTheme(configRows[0].active_event_theme) ? configRows[0].active_event_theme : "vsu",
+        hasBingo: Boolean(configRows[0].active_event_has_bingo),
+        hasRaffle: Boolean(configRows[0].active_event_has_raffle),
+      }
+    : null;
+  const themeTokens = getEventThemeTokens(activeEvent?.theme ?? "vsu");
+
+  const posts: PostRecord[] = postRows.map((r) =>
+    toPublicPost(
+      {
+        id: String(r.id),
+        userId: r.user_id ? String(r.user_id) : null,
+        isAnonymous: Boolean(r.is_anonymous),
+        displayName: r.display_name ? String(r.display_name) : null,
+        collegeDept: r.college_dept ? String(r.college_dept) : null,
+        imageUrl: r.image_url ? String(r.image_url) : null,
+        caption: r.caption ? String(r.caption) : null,
+        postType: r.post_type ? String(r.post_type) : "photo",
+        noteColor: r.note_color ? String(r.note_color) : null,
+        noteRecipient: r.note_recipient ? String(r.note_recipient) : null,
+        isBingoEntry: Boolean(r.is_bingo_entry),
+        eventId: r.event_id ? String(r.event_id) : null,
+        eventSlug: r.event_slug ? String(r.event_slug) : null,
+        eventBadgeLabel: r.event_badge_label ? String(r.event_badge_label) : null,
+        taskTitle: r.task_title ? String(r.task_title) : null,
+        slotIndex: r.slot_index !== null && r.slot_index !== undefined ? Number(r.slot_index) : null,
+        createdAt: r.created_at,
+      },
+      user.id
+    )
+  );
 
   const tasks: BingoTaskItem[] = taskRows.map((r) => ({
     id: r.id,
@@ -129,7 +188,7 @@ export default async function PersonalGalleryPage() {
   }));
 
   return (
-    <div className="min-h-[100dvh] flex flex-col justify-between selection:bg-[#ffdad5] selection:text-[#b4281e] overflow-x-hidden">
+    <div className="min-h-[100dvh] flex flex-col justify-between selection:bg-[#ffdad5] selection:text-[#b4281e] overflow-x-clip">
       {/* HEADER NAVIGATION */}
       <header className="sticky top-0 z-30 w-full backdrop-blur-md bg-[#fcf9f5]/90 border-b border-[#e8ded5]">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
@@ -145,16 +204,23 @@ export default async function PersonalGalleryPage() {
               <span className="sm:hidden">Board</span>
             </Link>
 
-            <span className="text-xs text-[#8e706c] font-body border-l border-[#e8ded5] pl-2.5 hidden sm:inline">
-              Salingkusog 2026
+            <span className="text-xs text-[#6e5652] font-body border-l border-[#e8ded5] pl-2.5 hidden sm:inline">
+              {DEFAULT_BOARD.name}
             </span>
           </div>
 
           {/* Right Status & Controls */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <div className="flex items-center gap-1.5 text-xs font-body text-[#5a413d] bg-white sm:bg-transparent px-2 py-1 sm:px-0 sm:py-0 rounded-full border border-[#e8ded5] sm:border-none">
-              <span className="w-2 h-2 rounded-full bg-[#588157]"></span>
-              <span className="font-display font-bold text-[#2b6127] whitespace-nowrap">Event Concluded</span>
+            <div
+              style={{
+                backgroundColor: themeTokens.badgeBg,
+                color: themeTokens.badgeText,
+                borderColor: themeTokens.badgeBorder,
+              }}
+              className="hidden sm:flex items-center gap-1.5 text-xs font-display font-bold px-2.5 py-1 rounded-full border"
+            >
+              <span style={{ backgroundColor: themeTokens.accent }} className="w-1.5 h-1.5 rounded-full" />
+              <span className="whitespace-nowrap">{activeEvent ? activeEvent.name : "My Gallery"}</span>
             </div>
 
             <span className="text-xs font-display font-semibold text-[#5a413d] hidden md:inline truncate max-w-[100px]">
@@ -181,6 +247,7 @@ export default async function PersonalGalleryPage() {
           tasks={tasks}
           userProgress={userProgress}
           agreedPromotionalUse={agreedPromotionalUse}
+          activeEvent={activeEvent}
         />
       </main>
 
@@ -189,11 +256,11 @@ export default async function PersonalGalleryPage() {
         <div className="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-3">
             <p className="font-display font-bold text-stone-700">
-              Salingkusog 2026 · Collegiate Memory Board &amp; 3x3 Bingo
+              Viscan Wall · Unofficial VSU Campus Board by Studio 402
             </p>
-            <span className="hidden sm:inline text-[#e8ded5]">•</span>
-            <p className="font-handwriting text-sm text-[#b4281e]">
-              made with warm paper &amp; student spirit
+            <span className="hidden sm:inline text-[#e8ded5]">·</span>
+            <p className="text-[#6e5652]">
+              {DEFAULT_BOARD.domain}
             </p>
           </div>
 
