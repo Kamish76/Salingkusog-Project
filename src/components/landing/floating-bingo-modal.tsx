@@ -6,6 +6,7 @@ import { authClient } from "@/lib/auth/client";
 import { removeBingoTaskPhotoAction } from "@/app/actions/posts";
 import { exportRecaptchaBingoCard } from "@/lib/export-recaptcha-card";
 import { isTaskUnlocked } from "@/lib/bingo-engine";
+import { lockBodyScroll } from "@/lib/polaroid";
 
 export interface BingoTaskItem {
   id: string;
@@ -283,11 +284,7 @@ export function FloatingBingoModal({
   // Prevent background scrolling while modal or photo detail is open
   useEffect(() => {
     if (!isOpen && !selectedSlotDetail) return;
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = originalOverflow;
-    };
+    return lockBodyScroll();
   }, [isOpen, selectedSlotDetail]);
 
   // Close detail view with smooth collapse
