@@ -3,12 +3,11 @@ import Link from "next/link";
 import { LegalHeader, LegalAdvisoryBanner } from "@/components/legal/legal-header";
 
 export const metadata: Metadata = {
-  title: "Terms of Use & Community Guidelines | Viscan Wall",
+  title: "Terms of Use & Community Guidelines",
   description:
     "Terms of Use, Community Guidelines, and Content Policy for Viscan Wall (campus photos, anonymous notes, and seasonal VSU events).",
-  robots: {
-    index: false,
-    follow: false,
+  alternates: {
+    canonical: "/terms",
   },
 };
 

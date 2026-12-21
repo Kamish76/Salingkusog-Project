@@ -3,12 +3,11 @@ import Link from "next/link";
 import { LegalHeader, LegalAdvisoryBanner } from "@/components/legal/legal-header";
 
 export const metadata: Metadata = {
-  title: "Privacy Notice | Viscan Wall",
+  title: "Privacy Notice",
   description:
     "Student-friendly Data Privacy Notice under Philippine Republic Act 10173 (Data Privacy Act of 2012) for Viscan Wall (photos, anonymous notes, and campus events).",
-  robots: {
-    index: false,
-    follow: false,
+  alternates: {
+    canonical: "/privacy",
   },
 };
 
