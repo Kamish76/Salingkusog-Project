@@ -25,6 +25,7 @@ import { runPostsPaginationTest } from "./tests/test-posts-pagination.ts";
 import { runLegalHeaderResponsiveTest } from "./tests/test-legal-header-responsive.ts";
 import { runLegalTokenWrappingTest } from "./tests/test-legal-token-wrapping.ts";
 import { runEventsAndNotesTest } from "./tests/test-events-and-notes.ts";
+import { runSeoConfigTest } from "./tests/test-seo-config.ts";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
@@ -184,6 +185,15 @@ async function runAllSuites() {
     results.push({ name: "Viscan Wall Events & Notes", durationMs: Date.now() - t14, status: "FAILED", error: (err as Error).message });
   }
 
+  // Suite 16: SEO & Metadata Guardrails
+  const t15 = Date.now();
+  try {
+    await runSeoConfigTest();
+    results.push({ name: "SEO & Metadata Guardrails", durationMs: Date.now() - t15, status: "PASSED" });
+  } catch (err) {
+    results.push({ name: "SEO & Metadata Guardrails", durationMs: Date.now() - t15, status: "FAILED", error: (err as Error).message });
+  }
+
   const totalTime = ((Date.now() - startTime) / 1000).toFixed(2);
 
   console.log("===============================================================================");
@@ -204,7 +214,7 @@ async function runAllSuites() {
     console.error("\n❌ ONE OR MORE SUITES FAILED PRODUCTION VERIFICATION.\n");
     process.exit(1);
   } else {
-    console.log("\n🎉 ALL 15 PRODUCTION INTEGRATION SUITES PASSED CLEANLY!\n");
+    console.log("\n🎉 ALL 16 PRODUCTION INTEGRATION SUITES PASSED CLEANLY!\n");
   }
 }
 

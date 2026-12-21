@@ -7,12 +7,11 @@ import { LegalHeader, LegalAdvisoryBanner } from "@/components/legal/legal-heade
 export const instant = false;
 
 export const metadata: Metadata = {
-  title: "Event & Rally Rules | Viscan Wall",
+  title: "Event & Rally Rules",
   description:
     "Event 3x3 Bingo mechanics, raffle ticket eligibility, and verification rules for Viscan Wall seasonal campus events (including archived Salingkusog 2026).",
-  robots: {
-    index: false,
-    follow: false,
+  alternates: {
+    canonical: "/rally-rules",
   },
 };
 

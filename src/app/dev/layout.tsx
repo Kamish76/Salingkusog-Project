@@ -1,11 +1,19 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser, isDevAuthorized, isSuperAdmin } from "@/lib/auth";
 import { AuthButton } from "@/components/auth-button";
 import { DevNav } from "@/components/dev-nav";
 
-
 export const instant = false;
+
+export const metadata: Metadata = {
+  title: "Management Console",
+  robots: {
+    index: false,
+    follow: false,
+  },
+};
 
 export default async function DevLayout({
   children,

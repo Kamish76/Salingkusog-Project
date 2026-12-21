@@ -11,6 +11,16 @@ const nextConfig: NextConfig = {
       bodySizeLimit: "6mb",
     },
   },
+  async redirects() {
+    return [
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: "salingkusog-project.vercel.app" }],
+        destination: "https://viscanwall.studio402.de/:path*",
+        permanent: true,
+      },
+    ];
+  },
   turbopack: {
     root: path.resolve(process.cwd()),
     rules: {
